@@ -1,0 +1,1226 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>British Pronunciation Trainer — 音素採点版</title>
+<style>
+  :root{--bg:#0f1117;--sf:#1a1d2e;--sf2:#252840;--ac:#c8a84b;--ac2:#7b6cf6;
+    --tx:#f0f0f0;--tx2:#9095b0;--rd:#e05470;--gr:#4ecb8e;--or:#f0a04b;--bd:#2d3155;--r:14px}
+  *{box-sizing:border-box;margin:0;padding:0}
+  @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+  body{background:var(--bg);color:var(--tx);font-family:'Segoe UI',system-ui,-apple-system,sans-serif;
+    min-height:100dvh;-webkit-text-size-adjust:100%}
+  .wrap{max-width:480px;margin:0 auto;padding:0 14px 40px}
+  .card{background:var(--sf);border:1px solid var(--bd);border-radius:var(--r);padding:16px;margin-bottom:12px}
+  .ct{font-size:12px;font-weight:600;color:var(--tx2);text-transform:uppercase;letter-spacing:1px;margin-bottom:12px}
+  button{font-family:inherit}
+  .ipa{font-family:'Gentium Plus','Charis SIL','Doulos SIL','Segoe UI',serif}
+</style>
+</head>
+<body>
+
+<style>
+  .hd{background:var(--sf);border-bottom:1px solid var(--bd);padding:13px 16px 9px;text-align:center;position:sticky;top:0;z-index:20}
+  .hd h1{font-size:15px;font-weight:700}
+  .hd .sb{font-size:11px;color:var(--tx2);margin-top:2px}
+  .tabs{display:flex;gap:5px;max-width:480px;margin:9px auto 0;overflow-x:auto;scrollbar-width:none}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab{flex:none;background:var(--sf2);border:1px solid var(--bd);border-radius:18px;padding:7px 13px;
+    font-size:12px;color:var(--tx2);cursor:pointer;white-space:nowrap}
+  .tab.on{background:var(--ac);border-color:var(--ac);color:#15171f;font-weight:700}
+</style>
+<header class="hd">
+  <div style="font-size:17px">🇬🇧</div>
+  <h1>British Pronunciation Trainer</h1>
+  <div class="sb">音素レベル採点版 — 完全ローカル処理</div>
+  <nav class="tabs">
+    <button class="tab on" data-v="drill" onclick="go('drill')">🎯 ドリル</button>
+    <button class="tab" data-v="custom" onclick="go('custom')">✏️ カスタム</button>
+    <button class="tab" data-v="stats" onclick="go('stats')">📊 弱点</button>
+    <button class="tab" data-v="about" onclick="go('about')">ℹ️ 仕組み</button>
+  </nav>
+</header>
+
+<div class="wrap">
+
+<!-- ============ モデル読み込み ============ -->
+<style>
+  .mdl{background:var(--sf);border:1px solid var(--bd);border-radius:var(--r);padding:16px;margin:14px 0 12px}
+  .mdl.ok{border-color:rgba(78,203,142,.35);background:rgba(78,203,142,.06)}
+  .mdl.err{border-color:rgba(224,84,112,.4);background:rgba(224,84,112,.08)}
+  .mdl h3{font-size:14px;margin-bottom:7px}
+  .mdl p{font-size:12px;color:var(--tx2);line-height:1.65;margin-bottom:10px}
+  .sel{width:100%;background:var(--sf2);border:1px solid var(--bd);border-radius:10px;padding:11px;
+    color:var(--tx);font-size:13px;font-family:inherit;margin-bottom:10px}
+  .bigbtn{width:100%;background:var(--ac2);border:none;border-radius:11px;padding:13px;
+    color:#fff;font-size:14px;font-weight:700;cursor:pointer}
+  .bigbtn:disabled{opacity:.4;cursor:not-allowed}
+  .pbar{height:7px;background:var(--sf2);border-radius:4px;overflow:hidden;margin-top:11px}
+  .pfill{height:100%;background:var(--ac2);width:0;border-radius:4px;transition:width .25s}
+  .pmsg{font-size:11.5px;color:var(--tx2);margin-top:7px;line-height:1.5;word-break:break-all}
+  .okline{font-size:12.5px;color:var(--gr);display:flex;align-items:center;gap:7px}
+</style>
+<div class="mdl" id="mdlBox">
+  <h3>🧠 音素認識モデルの読み込み</h3>
+  <p>発音を音素単位で採点するため、ブラウザ内で動くモデルを読み込みます。初回のみダウンロードが発生し、以降はブラウザにキャッシュされます。通信はモデルの取得だけで、<b style="color:var(--tx)">あなたの音声は端末の外に一切出ません</b>。</p>
+  <select class="sel" id="dtypeSel">
+    <option value="q4f16">軽量 197MB — q4f16（スマホ向け・精度やや低下）</option>
+    <option value="q8" selected>推奨 318MB — 8bit量子化（精度と容量のバランス）</option>
+    <option value="fp16">高精度 632MB — fp16</option>
+    <option value="fp32">最高精度 1.26GB — 無圧縮（Wi-Fi必須）</option>
+  </select>
+  <button class="bigbtn" id="loadBtn" onclick="loadModel()">モデルを読み込む</button>
+  <div class="pbar" id="pbar" style="display:none"><div class="pfill" id="pfill"></div></div>
+  <div class="pmsg" id="pmsg"></div>
+</div>
+
+<!-- ============ ドリル ============ -->
+<style>
+  .view{display:none}.view.on{display:block}
+  .chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:12px;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
+  .chip{flex:none;background:var(--sf2);border:1px solid var(--bd);border-radius:16px;padding:6px 12px;
+    font-size:12px;color:var(--tx2);cursor:pointer;white-space:nowrap}
+  .chip.on{background:rgba(123,108,246,.18);border-color:var(--ac2);color:#c3bbff;font-weight:600}
+  .tk{font-size:10px;color:var(--tx2);letter-spacing:1.5px;text-transform:uppercase;margin-bottom:7px;text-align:center}
+  .tg{font-size:30px;font-weight:800;line-height:1.25;text-align:center;word-break:break-word}
+  .tg.s{font-size:19px;font-weight:700;line-height:1.45}
+  .tgipa{text-align:center;font-size:15px;color:var(--ac);margin-top:7px;letter-spacing:1px}
+  .tgjp{text-align:center;font-size:12.5px;color:var(--tx2);margin-top:6px}
+  .tgvs{text-align:center;margin-top:9px}
+  .tgvs span{font-size:11.5px;color:var(--or);background:rgba(240,160,75,.1);padding:4px 10px;border-radius:12px}
+  .row{display:flex;gap:8px;margin-top:14px}
+  .btn{flex:1;background:var(--sf2);border:1px solid var(--bd);border-radius:11px;padding:11px 8px;
+    color:var(--tx);font-size:13px;cursor:pointer}
+  .btn:disabled{opacity:.35;cursor:not-allowed}
+  .mic{width:82px;height:82px;border-radius:50%;border:none;background:var(--ac);cursor:pointer;
+    display:flex;align-items:center;justify-content:center;font-size:30px;margin:16px auto 0;
+    box-shadow:0 4px 22px rgba(200,168,75,.28);transition:transform .15s,background .2s}
+  .mic:active{transform:scale(.93)}
+  .mic:disabled{opacity:.35;cursor:not-allowed;box-shadow:none}
+  .mic.live{background:var(--rd);box-shadow:0 4px 30px rgba(224,84,112,.5);animation:pz 1.3s infinite}
+  @keyframes pz{50%{box-shadow:0 4px 46px rgba(224,84,112,.75)}}
+  .miclb{text-align:center;font-size:13px;color:var(--tx2);margin-top:10px;min-height:19px}
+  .miclb.live{color:var(--rd);font-weight:600}
+  .lvl{height:5px;background:var(--sf2);border-radius:3px;overflow:hidden;margin:10px 24px 0}
+  .lvlf{height:100%;width:0;background:var(--gr);border-radius:3px}
+  .prog{text-align:center;font-size:11px;color:var(--tx2);margin-top:11px}
+</style>
+<section class="view on" id="v-drill">
+  <div class="chips" id="chips"></div>
+  <div class="card">
+    <div class="tk" id="tk">単語</div>
+    <div class="tg" id="tg">—</div>
+    <div class="tgipa ipa" id="tgipa"></div>
+    <div class="tgjp" id="tgjp"></div>
+    <div class="tgvs" id="tgvs"></div>
+    <button class="mic" id="mic" onclick="micClick()" disabled>🎙</button>
+    <div class="miclb" id="miclb">モデルを読み込んでください</div>
+    <div class="lvl"><div class="lvlf" id="lvlf"></div></div>
+    <div class="row">
+      <button class="btn" onclick="next()">次へ →</button>
+      <button class="btn" onclick="rnd()">🎲 ランダム</button>
+    </div>
+    <div class="prog" id="prog"></div>
+  </div>
+  <div id="res"></div>
+</section>
+
+<!-- ============ 結果のスタイル ============ -->
+<style>
+  .vd{text-align:center;font-size:21px;font-weight:800;margin:2px 0 4px}
+  .vdsub{text-align:center;font-size:12.5px;color:var(--tx2);margin-bottom:14px;line-height:1.55}
+  .sc{display:flex;flex-direction:column;gap:9px;margin-bottom:12px}
+  .scr{display:flex;align-items:center;gap:9px}
+  .scn{font-size:12px;color:var(--tx2);width:94px;flex:none}
+  .scb{flex:1;height:8px;background:var(--sf2);border-radius:4px;overflow:hidden}
+  .scf{height:100%;border-radius:4px;width:0;transition:width .6s cubic-bezier(.4,0,.2,1)}
+  .scv{font-size:12px;font-weight:700;width:30px;text-align:right}
+  .cmp{display:flex;flex-direction:column;gap:5px;margin-bottom:13px}
+  .cmpr{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--tx2)}
+  .cmpl{width:52px;flex:none}
+  .cmpv{flex:1;background:var(--sf2);border-radius:8px;padding:8px 10px;font-size:15px;letter-spacing:1.5px;word-break:break-word}
+  .phs{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:13px}
+  .ph{border-radius:7px;padding:5px 8px;font-size:14px;border:1px solid transparent;letter-spacing:.5px}
+  .ph.ok{background:rgba(78,203,142,.13);border-color:rgba(78,203,142,.3);color:#9fe4c2}
+  .ph.sub{background:rgba(224,84,112,.13);border-color:rgba(224,84,112,.32);color:#f5a8ba}
+  .ph.del{background:var(--sf2);border-color:var(--bd);color:var(--tx2);text-decoration:line-through}
+  .ph.ins{background:rgba(240,160,75,.12);border-color:rgba(240,160,75,.3);color:#f7c58c}
+  .dg{background:var(--sf2);border-left:3px solid var(--rd);border-radius:9px;padding:12px 13px;margin-bottom:9px}
+  .dgh{font-size:14px;font-weight:700;color:#f5a8ba;margin-bottom:3px}
+  .dgi{font-size:11px;color:var(--tx2);margin-bottom:7px}
+  .dgw{font-size:12.5px;color:var(--tx2);line-height:1.6;margin-bottom:8px}
+  .dgf{font-size:12.5px;line-height:1.75;white-space:pre-line;background:rgba(0,0,0,.18);border-radius:7px;padding:9px 11px}
+  .ax{background:var(--sf2);border-radius:9px;padding:11px 12px;margin-bottom:8px}
+  .axh{font-size:12.5px;font-weight:600;color:var(--or);margin-bottom:4px}
+  .axd{font-size:11.5px;color:var(--tx2);line-height:1.6}
+  .mt{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:12px}
+  .mti{background:var(--sf2);border-radius:8px;padding:7px 10px;font-size:11px;color:var(--tx2)}
+  .mti b{color:var(--tx);font-size:12.5px;display:block;margin-top:2px}
+  .note{font-size:11px;color:var(--tx2);line-height:1.6;background:var(--sf2);border-radius:9px;padding:9px 11px;margin-bottom:12px}
+</style>
+
+<!-- ============ カスタム ============ -->
+<style>
+  .ti{width:100%;background:var(--sf2);border:1px solid var(--bd);border-radius:10px;padding:12px;
+    color:var(--tx);font-size:15px;outline:none;font-family:inherit;resize:vertical}
+  .ti:focus{border-color:var(--ac2)}
+  .warn{font-size:11.5px;color:var(--or);line-height:1.6;margin-top:10px}
+</style>
+<section class="view" id="v-custom">
+  <div class="card">
+    <div class="ct">✏️ 自分で課題を作る</div>
+    <textarea class="ti" id="cin" rows="2" lang="en" spellcheck="false" placeholder="water"></textarea>
+    <div class="row"><button class="btn" onclick="useCustom()">この課題で練習する</button></div>
+    <div id="cmsg" class="warn"></div>
+    <div style="font-size:11.5px;color:var(--tx2);line-height:1.65;margin-top:11px">
+      参照IPAは内蔵辞書（<span id="lexn"></span>語）から引きます。辞書に無い語は音素採点ができないため、
+      その場合はメッセージが出ます。
+    </div>
+  </div>
+</section>
+
+<!-- ============ 弱点 ============ -->
+<style>
+  .str{display:flex;align-items:center;gap:9px;margin-bottom:10px}
+  .strn{font-size:12.5px;width:130px;flex:none}
+  .strb{flex:1;height:9px;background:var(--sf2);border-radius:5px;overflow:hidden}
+  .strf{height:100%;border-radius:5px;background:var(--rd)}
+  .strv{font-size:11px;color:var(--tx2);width:54px;text-align:right;font-variant-numeric:tabular-nums}
+  .empty{font-size:13px;color:var(--tx2);line-height:1.7;text-align:center;padding:18px 8px}
+  .dang{background:transparent;border:1px solid rgba(224,84,112,.35);border-radius:10px;padding:11px;
+    color:#f0a0b0;font-size:13px;cursor:pointer;width:100%;margin-top:6px}
+</style>
+<section class="view" id="v-stats">
+  <div class="card"><div class="ct">📊 苦手な音（失敗率順）</div><div id="statSlot"></div></div>
+</section>
+
+<!-- ============ 仕組み ============ -->
+<section class="view" id="v-about">
+  <div class="card">
+    <div class="ct">ℹ️ 採点の仕組みと限界</div>
+    <div style="font-size:12.5px;line-height:1.8;color:var(--tx2)">
+      <p style="margin-bottom:12px"><b style="color:var(--tx)">音素認識モデル</b><br>
+      wav2vec2-lv-60-espeak-cv-ft を ONNX 化したものを transformers.js でブラウザ内実行します。
+      単語単位ではなく音素単位でIPAを出力するため、言語モデルによる「正解への補正」が働きません。
+      つまり実際に出した音がそのまま見えます。</p>
+
+      <p style="margin-bottom:12px"><b style="color:var(--tx)">3つの指標</b><br>
+      <b style="color:var(--tx)">発音の正しさ</b>＝参照IPAと一致した音素の割合。余分な音も分母に入れて減点します。<br>
+      <b style="color:var(--tx)">聞き取りやすさ</b>＝音素の近さ（調音特徴の距離）65%＋音響条件（音量・抑揚・間・速さ）35%。<br>
+      <b style="color:var(--tx)">伝わりやすさ</b>＝発話が目標語と紛らわしい語のどちらに近いかの比。
+      別の単語になれば0、アクセントの違いだけなら100に近づきます。</p>
+
+      <p style="margin-bottom:12px"><b style="color:var(--tx)">調音特徴による距離</b><br>
+      誤りを一律に扱いません。/θ/→/s/ は調音方法が同じで位置だけ違うため0.35（惜しい誤り）、
+      /θ/→/k/ は0.80（遠い誤り）として重みを変えます。</p>
+
+      <p style="margin-bottom:12px"><b style="color:var(--tx)">参照IPAはイギリス標準発音</b><br>
+      母音の後の R を含みません（car = /kɑː/）。そのためアメリカ式に R を鳴らすと「余分な音」として検出されます。
+      bath は /bɑːθ/、lot は /lɒt/、tune は /tjuːn/ です。</p>
+
+      <p style="margin-bottom:12px"><b style="color:var(--or)">限界1：参照IPAは手作業</b><br>
+      内蔵辞書の発音記号は手で書いたものです。辞書に無い語は音素採点ができません。</p>
+
+      <p style="margin-bottom:12px"><b style="color:var(--or)">限界2：モデルの表記ゆれ</b><br>
+      多言語モデルなので英語以外の記号が混ざることがあります。正規化で吸収していますが、
+      想定外の表記が出た場合は「モデルの生出力」欄で確認できます。</p>
+
+      <p><b style="color:var(--or)">限界3：全体の「イギリスらしさ」は測れません</b><br>
+      個々の音素は採点できますが、アクセント全体の自然さを一つの数値にするには
+      英国話者と非英国話者のラベル付きデータで学習した判別モデルが必要です。これは別物です。</p>
+    </div>
+  </div>
+</section>
+
+</div>
+<script>
+// ============================================================
+//  参照IPA辞書（イギリス標準発音 / RP）
+//  母音の後の R は RP では発音しないため含めない（car = k ɑː）
+// ============================================================
+const LEX = {
+  // --- R / L ---
+  right:['r','aɪ','t'], light:['l','aɪ','t'],
+  grass:['g','r','ɑː','s'], glass:['g','l','ɑː','s'],
+  correct:['k','ə','r','e','k','t'], collect:['k','ə','l','e','k','t'],
+  road:['r','əʊ','d'], load:['l','əʊ','d'],
+  rock:['r','ɒ','k'], lock:['l','ɒ','k'],
+  pray:['p','r','eɪ'], play:['p','l','eɪ'],
+  fry:['f','r','aɪ'], fly:['f','l','aɪ'],
+  really:['r','ɪə','l','iː'], room:['r','uː','m'],
+
+  // --- TH ---
+  think:['θ','ɪ','ŋ','k'], sink:['s','ɪ','ŋ','k'],
+  three:['θ','r','iː'], free:['f','r','iː'], tree:['t','r','iː'],
+  thin:['θ','ɪ','n'], sin:['s','ɪ','n'], fin:['f','ɪ','n'],
+  thick:['θ','ɪ','k'], sick:['s','ɪ','k'],
+  thought:['θ','ɔː','t'], fought:['f','ɔː','t'],
+  mouth:['m','aʊ','θ'], mouse:['m','aʊ','s'],
+  south:['s','aʊ','θ'], both:['b','əʊ','θ'],
+  path:['p','ɑː','θ'], pass:['p','ɑː','s'],
+  this:['ð','ɪ','s'], that:['ð','æ','t'], they:['ð','eɪ'], then:['ð','e','n'],
+  the:['ð','ə'], there:['ð','eə'], with:['w','ɪ','ð'],
+  fourth:['f','ɔː','θ'], force:['f','ɔː','s'],
+  third:['θ','ɜː','d'], thirty:['θ','ɜː','t','iː'],
+  things:['θ','ɪ','ŋ','z'], thing:['θ','ɪ','ŋ'],
+  thinks:['θ','ɪ','ŋ','k','s'],
+
+  // --- V / B / F / H ---
+  very:['v','e','r','iː'], berry:['b','e','r','iː'],
+  vote:['v','əʊ','t'], boat:['b','əʊ','t'],
+  van:['v','æ','n'], ban:['b','æ','n'],
+  vest:['v','e','s','t'], best:['b','e','s','t'],
+  leave:['l','iː','v'], leaf:['l','iː','f'],
+  food:['f','uː','d'], hood:['h','ʊ','d'],
+  feel:['f','iː','l'], heel:['h','iː','l'],
+  fair:['f','eə'], hair:['h','eə'],
+
+  // --- 母音 ---
+  sheep:['ʃ','iː','p'], ship:['ʃ','ɪ','p'],
+  feet:['f','iː','t'], fit:['f','ɪ','t'],
+  seat:['s','iː','t'], sit:['s','ɪ','t'],
+  heat:['h','iː','t'], hit:['h','ɪ','t'],
+  peach:['p','iː','tʃ'], pitch:['p','ɪ','tʃ'],
+  live:['l','ɪ','v'],
+  fool:['f','uː','l'], full:['f','ʊ','l'],
+  pool:['p','uː','l'], pull:['p','ʊ','l'],
+  cat:['k','æ','t'], cut:['k','ʌ','t'],
+  hat:['h','æ','t'], hut:['h','ʌ','t'],
+  track:['t','r','æ','k'], truck:['t','r','ʌ','k'],
+  cap:['k','æ','p'], cup:['k','ʌ','p'],
+  bad:['b','æ','d'], bed:['b','e','d'],
+
+  // --- S / SH / N / NG ---
+  see:['s','iː'], she:['ʃ','iː'], sea:['s','iː'],
+  sheet:['ʃ','iː','t'],
+  save:['s','eɪ','v'], shave:['ʃ','eɪ','v'],
+  said:['s','e','d'], can:['k','æ','n'],
+  sing:['s','ɪ','ŋ'], win:['w','ɪ','n'], wing:['w','ɪ','ŋ'],
+  ran:['r','æ','n'], rang:['r','æ','ŋ'],
+
+  // --- 子音連続 ---
+  asked:['ɑː','s','k','t'], ask:['ɑː','s','k'],
+  texts:['t','e','k','s','t','s'], text:['t','e','k','s','t'],
+  world:['w','ɜː','l','d'], word:['w','ɜː','d'],
+  months:['m','ʌ','n','θ','s'], month:['m','ʌ','n','θ'],
+  sixth:['s','ɪ','k','s','θ'], six:['s','ɪ','k','s'],
+  strength:['s','t','r','e','ŋ','θ'],
+  clothes:['k','l','əʊ','ð','z'], cloth:['k','l','ɒ','θ'],
+  crisps:['k','r','ɪ','s','p','s'], crisp:['k','r','ɪ','s','p'],
+  desk:['d','e','s','k'],
+
+  // --- 非R音性（RPでは母音の後のRを発音しない）---
+  car:['k','ɑː'], park:['p','ɑː','k'], hard:['h','ɑː','d'],
+  start:['s','t','ɑː','t'], four:['f','ɔː'], more:['m','ɔː'],
+  water:['w','ɔː','t','ə'], better:['b','e','t','ə'],
+  sister:['s','ɪ','s','t','ə'], teacher:['t','iː','tʃ','ə'],
+  work:['w','ɜː','k'], bird:['b','ɜː','d'], nurse:['n','ɜː','s'],
+  her:['h','ɜː'], here:['h','ɪə'], brother:['b','r','ʌ','ð','ə'],
+  rather:['r','ɑː','ð','ə'], weather:['w','e','ð','ə'],
+  paperwork:['p','eɪ','p','ə','w','ɜː','k'],
+  after:['ɑː','f','t','ə'], over:['əʊ','v','ə'],
+  floor:['f','l','ɔː'], door:['d','ɔː'],
+
+  // --- bath / glass の ɑː ---
+  bath:['b','ɑː','θ'], dance:['d','ɑː','n','s'],
+  half:['h','ɑː','f'], laugh:['l','ɑː','f'],
+  class:['k','l','ɑː','s'], chance:['tʃ','ɑː','n','s'],
+  answer:['ɑː','n','s','ə'], example:['ɪ','g','z','ɑː','m','p','l'],
+  castle:['k','ɑː','s','l'], past:['p','ɑː','s','t'],
+
+  // --- lot / hot の ɒ ---
+  lot:['l','ɒ','t'], hot:['h','ɒ','t'], dog:['d','ɒ','g'],
+  coffee:['k','ɒ','f','iː'], box:['b','ɒ','k','s'], shop:['ʃ','ɒ','p'],
+  got:['g','ɒ','t'], what:['w','ɒ','t'], want:['w','ɒ','n','t'],
+  off:['ɒ','f'], long:['l','ɒ','ŋ'],
+
+  // --- /juː/ の保持 ---
+  tune:['t','j','uː','n'], duty:['d','j','uː','t','iː'],
+  news:['n','j','uː','z'], student:['s','t','j','uː','d','ə','n','t'],
+  stupid:['s','t','j','uː','p','ɪ','d'], during:['d','j','ʊə','r','ɪ','ŋ'],
+  tuesday:['t','j','uː','z','d','eɪ'], new:['n','j','uː'],
+
+  // --- イギリス式の読み ---
+  schedule:['ʃ','e','d','j','uː','l'], privacy:['p','r','ɪ','v','ə','s','iː'],
+  either:['aɪ','ð','ə'], leisure:['l','e','ʒ','ə'],
+  vitamin:['v','ɪ','t','ə','m','ɪ','n'], tomato:['t','ə','m','ɑː','t','əʊ'],
+  garage:['g','æ','r','ɑː','ʒ'], mobile:['m','əʊ','b','aɪ','l'],
+  herb:['h','ɜː','b'],
+
+  // --- 文で使う機能語・一般語 ---
+  i:['aɪ'], a:['ə'], an:['ə','n'], of:['ɒ','v'], to:['t','ə'],
+  in:['ɪ','n'], on:['ɒ','n'], at:['æ','t'], for:['f','ə'],
+  and:['æ','n','d'], is:['ɪ','z'], are:['ɑː'], was:['w','ɒ','z'],
+  it:['ɪ','t'], you:['j','uː'], we:['w','iː'], my:['m','aɪ'],
+  your:['j','ɔː'], past:['p','ɑː','s','t'],
+  have:['h','æ','v'], has:['h','æ','z'], had:['h','æ','d'],
+  would:['w','ʊ','d'], could:['k','ʊ','d'], should:['ʃ','ʊ','d'],
+  shall:['ʃ','æ','l'], will:['w','ɪ','l'], be:['b','iː'],
+  like:['l','aɪ','k'], likes:['l','aɪ','k','s'],
+  please:['p','l','iː','z'], thanks:['θ','æ','ŋ','k','s'],
+  much:['m','ʌ','tʃ'], one:['w','ʌ','n'], out:['aʊ','t'],
+  this_:['ð','ɪ','s'], about:['ə','b','aʊ','t'],
+  tea:['t','iː'], than:['ð','æ','n'], cuppa:['k','ʌ','p','ə'],
+  biscuit:['b','ɪ','s','k','ɪ','t'], lift:['l','ɪ','f','t'],
+  ground:['g','r','aʊ','n','d'], just:['dʒ','ʌ','s','t'],
+  reckon:['r','e','k','ə','n'], leave_:['l','iː','v'],
+  fancy:['f','æ','n','s','iː'], finish:['f','ɪ','n','ɪ','ʃ'],
+  washing:['w','ɒ','ʃ','ɪ','ŋ'], up:['ʌ','p'],
+  sort:['s','ɔː','t'], brilliant:['b','r','ɪ','l','iː','ə','n','t'],
+  absolutely:['æ','b','s','ə','l','uː','t','l','iː'],
+  by:['b','aɪ'], from:['f','r','ɒ','m'], if:['ɪ','f'],
+  no:['n','əʊ'], not:['n','ɒ','t'], so:['s','əʊ'],
+  all:['ɔː','l'], day:['d','eɪ'], good:['g','ʊ','d'],
+  morning:['m','ɔː','n','ɪ','ŋ'], thank:['θ','æ','ŋ','k'],
+  half_:['h','ɑː','f'], three_:['θ','r','iː'],
+  them:['ð','ə','m'], he:['h','iː'], him:['h','ɪ','m'],
+  his:['h','ɪ','z'], she_:['ʃ','iː'], its:['ɪ','t','s'],
+  some:['s','ʌ','m'], very_:['v','e','r','iː'],
+  take:['t','eɪ','k'], get:['g','e','t'], go:['g','əʊ'],
+  put:['p','ʊ','t'], give:['g','ɪ','v'], make:['m','eɪ','k'],
+  come:['k','ʌ','m'], know:['n','əʊ'], time:['t','aɪ','m'],
+  thirty_:['θ','ɜː','t','iː']
+};
+
+// ============================================================
+//  調音特徴テーブル（音素間の距離計算に使用）
+//  C: t=種類 m=調音方法 p=調音位置 v=有声
+//  V: h=開口度1-4 b=前後1前-3後 r=円唇 l=長音
+// ============================================================
+const FEAT = {
+  p:{t:'C',m:'stop',p:'bilab',v:0},      b:{t:'C',m:'stop',p:'bilab',v:1},
+  t:{t:'C',m:'stop',p:'alv',v:0},        d:{t:'C',m:'stop',p:'alv',v:1},
+  k:{t:'C',m:'stop',p:'vel',v:0},        g:{t:'C',m:'stop',p:'vel',v:1},
+  f:{t:'C',m:'fric',p:'labd',v:0},       v:{t:'C',m:'fric',p:'labd',v:1},
+  'θ':{t:'C',m:'fric',p:'dent',v:0},     'ð':{t:'C',m:'fric',p:'dent',v:1},
+  s:{t:'C',m:'fric',p:'alv',v:0},        z:{t:'C',m:'fric',p:'alv',v:1},
+  'ʃ':{t:'C',m:'fric',p:'post',v:0},     'ʒ':{t:'C',m:'fric',p:'post',v:1},
+  h:{t:'C',m:'fric',p:'glot',v:0},
+  'tʃ':{t:'C',m:'affr',p:'post',v:0},    'dʒ':{t:'C',m:'affr',p:'post',v:1},
+  m:{t:'C',m:'nas',p:'bilab',v:1},       n:{t:'C',m:'nas',p:'alv',v:1},
+  'ŋ':{t:'C',m:'nas',p:'vel',v:1},
+  l:{t:'C',m:'lat',p:'alv',v:1},         r:{t:'C',m:'appr',p:'alv',v:1},
+  w:{t:'C',m:'appr',p:'bilab',v:1},      j:{t:'C',m:'appr',p:'pal',v:1},
+
+  'iː':{t:'V',h:4,b:1,r:0,l:1},  'ɪ':{t:'V',h:3,b:1,r:0,l:0},
+  e:{t:'V',h:2,b:1,r:0,l:0},     'æ':{t:'V',h:1,b:1,r:0,l:0},
+  'ɑː':{t:'V',h:1,b:3,r:0,l:1},  'ɒ':{t:'V',h:1,b:3,r:1,l:0},
+  'ɔː':{t:'V',h:2,b:3,r:1,l:1},  'ʊ':{t:'V',h:3,b:3,r:1,l:0},
+  'uː':{t:'V',h:4,b:3,r:1,l:1},  'ʌ':{t:'V',h:1.5,b:2,r:0,l:0},
+  'ɜː':{t:'V',h:2,b:2,r:0,l:1},  'ə':{t:'V',h:2,b:2,r:0,l:0},
+  'eɪ':{t:'V',h:2,b:1,r:0,l:1},  'aɪ':{t:'V',h:1,b:2,r:0,l:1},
+  'ɔɪ':{t:'V',h:2,b:3,r:1,l:1},  'aʊ':{t:'V',h:1,b:2,r:0,l:1},
+  'əʊ':{t:'V',h:2,b:2,r:1,l:1},  'ɪə':{t:'V',h:3,b:1,r:0,l:1},
+  'eə':{t:'V',h:2,b:1,r:0,l:1},  'ʊə':{t:'V',h:3,b:3,r:1,l:1},
+  'ʊə':{t:'V',h:3,b:3,r:1,l:1}
+};
+
+// 音素間の距離 0（同一）〜1（全く別）
+function pdist(a, b) {
+  if (a === b) return 0;
+  const A = FEAT[a], B = FEAT[b];
+  if (!A || !B) return 1;
+  if (A.t !== B.t) return 1;
+  if (A.t === 'C') {
+    let d = 0;
+    if (A.m !== B.m) d += 0.45;
+    if (A.p !== B.p) d += 0.35;
+    if (A.v !== B.v) d += 0.25;
+    return Math.min(1, d);
+  }
+  const d = Math.abs(A.h - B.h) * 0.18 + Math.abs(A.b - B.b) * 0.18
+    + (A.r !== B.r ? 0.16 : 0) + (A.l !== B.l ? 0.22 : 0);
+  return Math.min(1, d);
+}
+
+// ============================================================
+//  モデル出力IPAの正規化
+//  多言語モデルのため英語以外の記号・声調記号が混ざる
+// ============================================================
+const IPA_MAP = {
+  'ɹ':'r', 'ɻ':'r', 'ʁ':'r', 'ɾ':'r', 'ʀ':'r',
+  'ɐ':'ʌ', 'ɑ':'ɑː', 'a':'æ', 'ɛ':'e', 'ɜ':'ɜː', 'ɚ':'ə', 'ɝ':'ɜː',
+  'ɔ':'ɔː', 'o':'əʊ', 'oʊ':'əʊ', 'ou':'əʊ', 'ɵ':'əʊ',
+  'i':'iː', 'u':'uː', 'y':'uː', 'ɯ':'uː', 'ʉ':'uː',
+  'ɡ':'g', 'ɫ':'l', 'ɬ':'l', 'ʎ':'l', 'ɲ':'n', 'ɴ':'ŋ',
+  'ʔ':'t', 'ɦ':'h', 'x':'k', 'ç':'h', 'β':'v', 'ɸ':'f',
+  'ts':'t', 'dz':'d', 'ɕ':'ʃ', 'ʑ':'ʒ', 'tɕ':'tʃ', 'dʑ':'dʒ',
+  'ɪə':'ɪə', 'ɛə':'eə', 'ai':'aɪ', 'ei':'eɪ', 'au':'aʊ', 'oi':'ɔɪ'
+};
+const VOWELS = new Set(Object.keys(FEAT).filter(k => FEAT[k].t === 'V'));
+
+function normIpa(raw) {
+  if (!raw) return [];
+  // 声調数字・強勢記号・区切りを除去
+  let s = String(raw)
+    .replace(/[0-9]/g, '')
+    .replace(/[ˈˌ.|‖̆͜͡]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // トークン分割：空白区切りがあれば優先、無ければ文字単位で貪欲マッチ
+  let toks = s.includes(' ') ? s.split(' ').filter(Boolean) : greedy(s);
+
+  const out = [];
+  for (let t of toks) {
+    t = t.trim();
+    if (!t) continue;
+    // 長音記号が単独で来た場合は直前の母音に結合
+    if (t === 'ː' || t === ':') {
+      const p = out[out.length - 1];
+      if (p && FEAT[p] && FEAT[p].t === 'V' && !p.endsWith('ː')) {
+        const lengthened = p + 'ː';
+        out[out.length - 1] = FEAT[lengthened] ? lengthened : p;
+      }
+      continue;
+    }
+    if (IPA_MAP[t]) t = IPA_MAP[t];
+    if (!FEAT[t]) {
+      // 長音付きを試す／長音を外して試す
+      if (FEAT[t + 'ː']) t = t + 'ː';
+      else if (t.endsWith('ː') && FEAT[t.slice(0, -1)]) t = t.slice(0, -1);
+      else if (IPA_MAP[t.replace(/ː/g, '')]) t = IPA_MAP[t.replace(/ː/g, '')];
+    }
+    if (FEAT[t]) out.push(t);
+    else if (t.length > 1) { for (const c of greedy(t)) if (FEAT[c]) out.push(c); }
+  }
+  return out;
+}
+
+// 既知の音素記号で最長一致分割
+const KNOWN = Object.keys(FEAT).concat(Object.keys(IPA_MAP))
+  .sort((a, b) => b.length - a.length);
+function greedy(s) {
+  const out = [];
+  let i = 0;
+  while (i < s.length) {
+    let hit = null;
+    for (const k of KNOWN) {
+      if (k.length && s.startsWith(k, i)) { hit = k; break; }
+    }
+    if (hit) { out.push(hit); i += hit.length; }
+    else {
+      // 次の文字に長音記号が続くならまとめる
+      if (s[i + 1] === 'ː') { out.push(s[i] + 'ː'); i += 2; }
+      else { out.push(s[i]); i++; }
+    }
+  }
+  return out;
+}
+
+// ============================================================
+//  音素列アライメント（特徴距離を重みに使う）
+// ============================================================
+function palign(A, B) {
+  const n = A.length, m = B.length;
+  const GAP = 0.9;
+  const d = [], p = [];
+  for (let i = 0; i <= n; i++) { d.push(new Array(m + 1).fill(0)); p.push(new Array(m + 1).fill('')); }
+  for (let i = 1; i <= n; i++) { d[i][0] = i * GAP; p[i][0] = 'del'; }
+  for (let j = 1; j <= m; j++) { d[0][j] = j * GAP; p[0][j] = 'ins'; }
+  for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
+    const c = pdist(A[i - 1], B[j - 1]);
+    const sS = d[i - 1][j - 1] + c, sD = d[i - 1][j] + GAP, sI = d[i][j - 1] + GAP;
+    if (sS <= sD && sS <= sI) { d[i][j] = sS; p[i][j] = c === 0 ? 'match' : 'sub'; }
+    else if (sD <= sI) { d[i][j] = sD; p[i][j] = 'del'; }
+    else { d[i][j] = sI; p[i][j] = 'ins'; }
+  }
+  const out = []; let i = n, j = m;
+  while (i > 0 || j > 0) {
+    const op = (i > 0 && j > 0) ? p[i][j] : (i > 0 ? 'del' : 'ins');
+    if (op === 'match' || op === 'sub') { out.push({ op, t: A[i - 1], h: B[j - 1], c: pdist(A[i - 1], B[j - 1]) }); i--; j--; }
+    else if (op === 'del') { out.push({ op: 'del', t: A[i - 1], h: null, c: 1 }); i--; }
+    else { out.push({ op: 'ins', t: null, h: B[j - 1], c: 1 }); j--; }
+  }
+  return { path: out.reverse(), cost: d[n][m] };
+}
+function pcost(A, B) { return palign(A, B).cost / Math.max(1, A.length); }
+
+// ============================================================
+//  音響解析（波形から直接測定）
+// ============================================================
+function analyseAudio(buf, sr) {
+  const frame = Math.round(sr * 0.04), hop = Math.round(sr * 0.02);
+  const pitches = [], rmsArr = [];
+  for (let o = 0; o + frame <= buf.length; o += hop) {
+    const seg = buf.subarray(o, o + frame);
+    let e = 0;
+    for (let i = 0; i < seg.length; i++) e += seg[i] * seg[i];
+    const rms = Math.sqrt(e / seg.length);
+    rmsArr.push(rms);
+    pitches.push(rms < 0.01 ? 0 : pitchOf(seg, sr));
+  }
+  const peak = Math.max(...rmsArr, 1e-9);
+  const voiced = pitches.map((f, i) => f > 0 && rmsArr[i] > peak * 0.12);
+  const nV = voiced.filter(Boolean).length;
+
+  // 音量
+  const activeRms = rmsArr.filter(r => r > peak * 0.12);
+  const meanRms = activeRms.length ? activeRms.reduce((a, b) => a + b, 0) / activeRms.length : 0;
+  const db = meanRms > 0 ? 20 * Math.log10(meanRms) : -99;
+  const clipped = buf.some(v => Math.abs(v) > 0.985);
+
+  // ピッチ範囲（セミトーン）。有声フレームのみを使い、
+  // 自己相関の倍/半分誤り（オクターブ誤り）を中央値基準で補正する
+  let f0s = pitches.filter((f, i) => voiced[i] && f > 0);
+  let semis = 0, medianF0 = 0;
+  if (f0s.length > 4) {
+    const med0 = f0s.slice().sort((a, b) => a - b)[Math.floor(f0s.length / 2)];
+    f0s = f0s
+      .map(f => (f > med0 * 1.6 ? f / 2 : f < med0 * 0.62 ? f * 2 : f))
+      .filter(f => f > med0 * 0.5 && f < med0 * 2)
+      .sort((a, b) => a - b);
+  }
+  if (f0s.length > 4) {
+    const lo = f0s[Math.floor(f0s.length * 0.1)], hi = f0s[Math.floor(f0s.length * 0.9)];
+    medianF0 = f0s[Math.floor(f0s.length / 2)];
+    if (lo > 0) semis = 12 * Math.log2(hi / lo);
+  }
+
+  // ポーズ（発話内の無音区間 250ms 以上）
+  let pauses = 0, run = 0, started = false, lastVoiced = -1;
+  for (let i = 0; i < voiced.length; i++) {
+    if (voiced[i]) { started = true; lastVoiced = i; }
+  }
+  started = false; run = 0;
+  for (let i = 0; i <= lastVoiced; i++) {
+    if (voiced[i]) { started = true; if (run * hop / sr >= 0.25) pauses++; run = 0; }
+    else if (started) run++;
+  }
+
+  const speechDur = lastVoiced >= 0 ? (lastVoiced + 1) * hop / sr : 0;
+  const voicedDur = nV * hop / sr;
+  return { db, clipped, semis, medianF0, pauses, speechDur, voicedDur, voicedFrames: nV, pitches, hop, sr };
+}
+
+function pitchOf(seg, sr) {
+  const minP = Math.floor(sr / 400), maxP = Math.floor(sr / 70);
+  let e0 = 0;
+  for (let i = 0; i < seg.length; i++) e0 += seg[i] * seg[i];
+  if (e0 <= 0) return 0;
+  let best = -1, bestV = 0;
+  for (let p = minP; p <= maxP && p < seg.length; p++) {
+    let c = 0, e = 0;
+    for (let i = 0; i + p < seg.length; i++) { c += seg[i] * seg[i + p]; e += seg[i + p] * seg[i + p]; }
+    const norm = c / Math.sqrt(e0 * e + 1e-12);
+    if (norm > bestV) { bestV = norm; best = p; }
+  }
+  return (best > 0 && bestV > 0.35) ? sr / best : 0;
+}
+
+// ============================================================
+//  ドリル
+// ============================================================
+const ISSUES = {
+  rl:{n:'R と L の区別',ipa:'/r/ · /l/',
+    why:'日本語のラ行は英語の R でも L でもない中間の音です。',
+    fix:'R: 舌先をどこにも触れさせず、口の奥で丸めます。唇も少し前へ。\nL: 舌先を上の歯の裏にしっかり付け、舌の両脇から息を出します。'},
+  th:{n:'TH（θ・ð）',ipa:'/θ/ · /ð/',
+    why:'日本語に無い音のため、S・F・T・D に置き換わりがちです。',
+    fix:'舌先を上下の歯で軽く挟み、すき間から息を漏らします。\nthink は息だけ（無声 /θ/）、this は声を出します（有声 /ð/）。'},
+  vb:{n:'V と B',ipa:'/v/ · /b/',
+    why:'日本語のバ行は両唇を閉じる音です。V は唇を閉じません。',
+    fix:'V: 上の前歯を下唇の内側に当て、すき間から声を震わせ続けます。\nB: 両唇を完全に閉じて一気に開きます。'},
+  fh:{n:'F と H',ipa:'/f/ · /h/',
+    why:'日本語の「フ」は唇を丸める両唇音で、英語の F とは別です。',
+    fix:'F: 上の前歯を下唇に当て、そのすき間から息だけを出します。\nH: 口の中は何も触れさせず、喉から息を出すだけです。'},
+  ii:{n:'短い i と長い i',ipa:'/ɪ/ · /iː/',
+    why:'長さだけでなく口の形が違う、別の母音です。',
+    fix:'/iː/ (sheep): 唇を横に強く引き、舌を高く前に。\n/ɪ/ (ship): 力を抜いて短く。「イ」と「エ」の中間に近い音です。'},
+  uu:{n:'短い u と長い u',ipa:'/ʊ/ · /uː/',
+    why:'口の緊張と長さで区別します。',
+    fix:'/uː/ (fool): 唇をしっかり丸めて前に出し、長めに。\n/ʊ/ (full): 丸めを弱くし、力を抜いて短く。'},
+  ae:{n:'æ と ʌ',ipa:'/æ/ · /ʌ/',
+    why:'どちらも日本語では「ア」ですが、英語では別の単語になります。',
+    fix:'/æ/ (cat): 口を横に大きく開き、顎を下げます。\n/ʌ/ (cut): 口をあまり開かず、喉の奥で短く。'},
+  ssh:{n:'S と SH',ipa:'/s/ · /ʃ/',
+    why:'日本語の「シ」は英語の /ʃ/ に近く、see が she になりがちです。',
+    fix:'S: 舌先を上の歯の裏近くに、唇は横に引いて細い息。\nSH: 舌全体を後ろに引き、唇を丸めて前に出します。'},
+  nng:{n:'N と NG',ipa:'/n/ · /ŋ/',
+    why:'日本語の「ン」は次の音で変わるため、区別する意識がありません。',
+    fix:'N: 舌先を上の歯の裏に付けて鼻から声を。\nNG: 舌先はどこにも付けず、舌の奥を上げて喉の奥で閉じます。'},
+  clus:{n:'子音連続・語末の子音',ipa:'/-skt/ /-nθs/',
+    why:'日本語は子音の後に母音が付くため、音が増えたり子音が落ちたりします。',
+    fix:'母音を足さず子音だけを続けます。asked は /ɑːskt/ で母音は1つだけ。\n語末は口の形だけ作って息を止めてもかまいません。'},
+  rhotic:{n:'イギリス英語の R（母音の後は発音しない）',ipa:'非R音性',
+    why:'イギリス標準発音では car, park, water の R を発音しません。アメリカ式に R を鳴らすと余分な音になります。',
+    fix:'母音の後の R は発音せず、前の母音を長く伸ばします。\ncar は /kɑː/「カー」、water は /ˈwɔːtə/「ウォータ」。'},
+  bath:{n:'bath / glass の A',ipa:'/ɑː/',
+    why:'イギリス標準発音ではこの一群の a は /æ/ ではなく長い /ɑː/ です。',
+    fix:'口を大きく開け、舌を奥に引いて「アー」と長く出します。\ncat の /æ/ とは別の音です。bath は「バース」に近くなります。'},
+  lot:{n:'lot / hot の O',ipa:'/ɒ/',
+    why:'唇を丸める短い母音です。アメリカ式の /ɑ/ とは違います。',
+    fix:'唇を軽く丸め、短く「オ」。伸ばさないこと。'},
+  ju:{n:'/juː/ の保持',ipa:'/juː/',
+    why:'アメリカ英語では落ちる「ユ」を、イギリス英語は保ちます。',
+    fix:'tune は「トゥーン」ではなく /tjuːn/「テューン」。t の直後に軽く「ユ」を入れます。'},
+  vow:{n:'母音の質',ipa:'vowel',
+    why:'子音は合っていますが、母音が別の音になっています。',
+    fix:'お手本をゆっくり再生し、口の開き方と唇の丸めを真似してください。日本語の5母音に当てはめないことがコツです。'},
+  extra:{n:'余分な母音の挿入',ipa:'epenthesis',
+    why:'子音の後ろに「ウ」や「オ」が入り、音の数が増えています。',
+    fix:'子音で終わる語は母音を付けずに止めます。desk は /desk/ で1音節です。'},
+  drop:{n:'音の脱落',ipa:'deletion',
+    why:'目標の音が発音されていません。',
+    fix:'お手本をゆっくり再生し、落ちている音を意識して加えてください。'}
+};
+
+const CATS = [
+  {id:'rl',nm:'R / L',items:[
+    {w:'right',tr:'light',is:'rl',jp:'正しい'},{w:'light',tr:'right',is:'rl',jp:'光'},
+    {w:'grass',tr:'glass',is:'rl',jp:'草'},{w:'glass',tr:'grass',is:'rl',jp:'ガラス'},
+    {w:'correct',tr:'collect',is:'rl',jp:'正しい'},{w:'collect',tr:'correct',is:'rl',jp:'集める'},
+    {w:'road',tr:'load',is:'rl',jp:'道'},{w:'load',tr:'road',is:'rl',jp:'積む'},
+    {w:'rock',tr:'lock',is:'rl',jp:'岩'},{w:'lock',tr:'rock',is:'rl',jp:'鍵'},
+    {w:'pray',tr:'play',is:'rl',jp:'祈る'},{w:'play',tr:'pray',is:'rl',jp:'遊ぶ'},
+    {w:'fry',tr:'fly',is:'rl',jp:'揚げる'},{w:'fly',tr:'fry',is:'rl',jp:'飛ぶ'},
+    {s:'I really like the light in this room.',is:'rl',jp:'この部屋の光がとても好きです。'}
+  ]},
+  {id:'th',nm:'TH',items:[
+    {w:'think',tr:'sink',is:'th',jp:'思う'},{w:'sink',tr:'think',is:'th',jp:'沈む'},
+    {w:'three',tr:'free',is:'th',jp:'3'},{w:'free',tr:'three',is:'th',jp:'自由な'},
+    {w:'thin',tr:'sin',is:'th',jp:'薄い'},{w:'thick',tr:'sick',is:'th',jp:'厚い'},
+    {w:'thought',tr:'fought',is:'th',jp:'思った'},{w:'mouth',tr:'mouse',is:'th',jp:'口'},
+    {w:'path',tr:'pass',is:'th',jp:'小道'},{w:'both',tr:'boat',is:'th',jp:'両方'},
+    {w:'this',is:'th',jp:'これ'},{w:'they',is:'th',jp:'彼ら'},{w:'then',is:'th',jp:'その時'},
+    {w:'fourth',tr:'force',is:'th',jp:'4番目'},
+    {s:'Three thin things are on the thick path.',is:'th',jp:'3つの薄いものが太い小道の上にあります。'}
+  ]},
+  {id:'vb',nm:'V / B / F',items:[
+    {w:'very',tr:'berry',is:'vb',jp:'とても'},{w:'berry',tr:'very',is:'vb',jp:'ベリー'},
+    {w:'vote',tr:'boat',is:'vb',jp:'投票する'},{w:'boat',tr:'vote',is:'vb',jp:'ボート'},
+    {w:'van',tr:'ban',is:'vb',jp:'バン'},{w:'ban',tr:'van',is:'vb',jp:'禁止する'},
+    {w:'vest',tr:'best',is:'vb',jp:'肌着（英）'},{w:'best',tr:'vest',is:'vb',jp:'最高の'},
+    {w:'leave',tr:'leaf',is:'vb',jp:'去る'},
+    {w:'food',tr:'hood',is:'fh',jp:'食べ物'},{w:'hood',tr:'food',is:'fh',jp:'フード'},
+    {w:'feel',tr:'heel',is:'fh',jp:'感じる'},{w:'fair',tr:'hair',is:'fh',jp:'公平な'},
+    {s:'The very best vest is in the van.',is:'vb',jp:'一番良い肌着はバンの中です。'}
+  ]},
+  {id:'vow',nm:'母音',items:[
+    {w:'sheep',tr:'ship',is:'ii',jp:'羊'},{w:'ship',tr:'sheep',is:'ii',jp:'船'},
+    {w:'feet',tr:'fit',is:'ii',jp:'足'},{w:'fit',tr:'feet',is:'ii',jp:'合う'},
+    {w:'seat',tr:'sit',is:'ii',jp:'席'},{w:'sit',tr:'seat',is:'ii',jp:'座る'},
+    {w:'peach',tr:'pitch',is:'ii',jp:'桃'},{w:'leave',tr:'live',is:'ii',jp:'去る'},
+    {w:'fool',tr:'full',is:'uu',jp:'愚か者'},{w:'full',tr:'fool',is:'uu',jp:'満杯の'},
+    {w:'pool',tr:'pull',is:'uu',jp:'プール'},{w:'pull',tr:'pool',is:'uu',jp:'引く'},
+    {w:'cat',tr:'cut',is:'ae',jp:'猫'},{w:'cut',tr:'cat',is:'ae',jp:'切る'},
+    {w:'hat',tr:'hut',is:'ae',jp:'帽子'},{w:'hut',tr:'hat',is:'ae',jp:'小屋'},
+    {w:'track',tr:'truck',is:'ae',jp:'線路'},{w:'truck',tr:'track',is:'ae',jp:'トラック'},
+    {s:'I would rather have a cup of tea.',is:'ae',jp:'お茶を一杯いただきたいです。'}
+  ]},
+  {id:'ssh',nm:'S / SH / N / NG',items:[
+    {w:'see',tr:'she',is:'ssh',jp:'見る'},{w:'she',tr:'see',is:'ssh',jp:'彼女'},
+    {w:'seat',tr:'sheet',is:'ssh',jp:'席'},{w:'sheet',tr:'seat',is:'ssh',jp:'シーツ'},
+    {w:'save',tr:'shave',is:'ssh',jp:'救う'},{w:'shave',tr:'save',is:'ssh',jp:'剃る'},
+    {w:'thin',tr:'thing',is:'nng',jp:'薄い'},{w:'thing',tr:'thin',is:'nng',jp:'もの'},
+    {w:'sin',tr:'sing',is:'nng',jp:'罪'},{w:'sing',tr:'sin',is:'nng',jp:'歌う'},
+    {w:'win',tr:'wing',is:'nng',jp:'勝つ'},{w:'wing',tr:'win',is:'nng',jp:'翼'},
+    {s:'She said she can see the sheep by the ship.',is:'ssh',jp:'彼女は船のそばの羊が見えると言いました。'}
+  ]},
+  {id:'clus',nm:'子音連続',items:[
+    {w:'asked',tr:'ask',is:'clus',jp:'尋ねた'},{w:'texts',tr:'text',is:'clus',jp:'テキスト（複数）'},
+    {w:'world',tr:'word',is:'clus',jp:'世界'},{w:'months',tr:'month',is:'clus',jp:'月（複数）'},
+    {w:'sixth',tr:'six',is:'clus',jp:'6番目'},{w:'strength',is:'clus',jp:'強さ'},
+    {w:'clothes',tr:'cloth',is:'clus',jp:'服'},{w:'crisps',tr:'crisp',is:'clus',jp:'チップス（英）'},
+    {w:'desk',is:'clus',jp:'机'},
+    {s:'Have you asked about the texts?',is:'clus',jp:'テキストについて尋ねましたか。'}
+  ]},
+  {id:'rhotic',nm:'🇬🇧 R を発音しない',items:[
+    {w:'car',is:'rhotic',jp:'車 — R を鳴らさない'},{w:'park',is:'rhotic',jp:'公園'},
+    {w:'hard',is:'rhotic',jp:'難しい'},{w:'four',is:'rhotic',jp:'4'},
+    {w:'more',is:'rhotic',jp:'もっと'},{w:'water',is:'rhotic',jp:'水'},
+    {w:'better',is:'rhotic',jp:'より良い'},{w:'sister',is:'rhotic',jp:'姉妹'},
+    {w:'teacher',is:'rhotic',jp:'先生'},{w:'work',is:'rhotic',jp:'働く'},
+    {w:'bird',is:'rhotic',jp:'鳥'},{w:'nurse',is:'rhotic',jp:'看護師'},
+    {w:'rather',is:'rhotic',jp:'むしろ'},{w:'brother',is:'rhotic',jp:'兄弟'}
+  ]},
+  {id:'bath',nm:'🇬🇧 bath の ɑː',items:[
+    {w:'bath',is:'bath',jp:'風呂 — /bɑːθ/'},{w:'glass',is:'bath',jp:'ガラス'},
+    {w:'dance',is:'bath',jp:'踊る'},{w:'half',is:'bath',jp:'半分'},
+    {w:'laugh',is:'bath',jp:'笑う'},{w:'class',is:'bath',jp:'授業'},
+    {w:'chance',is:'bath',jp:'機会'},{w:'answer',is:'bath',jp:'答え'},
+    {w:'after',is:'bath',jp:'〜の後'},{w:'past',is:'bath',jp:'過去'},
+    {w:'ask',is:'bath',jp:'尋ねる'},{w:'castle',is:'bath',jp:'城'}
+  ]},
+  {id:'lotju',nm:'🇬🇧 lot の ɒ / juː',items:[
+    {w:'lot',is:'lot',jp:'たくさん — /lɒt/'},{w:'hot',is:'lot',jp:'熱い'},
+    {w:'dog',is:'lot',jp:'犬'},{w:'coffee',is:'lot',jp:'コーヒー'},
+    {w:'shop',is:'lot',jp:'店'},{w:'what',is:'lot',jp:'何'},
+    {w:'tune',is:'ju',jp:'曲 — /tjuːn/'},{w:'duty',is:'ju',jp:'義務'},
+    {w:'news',is:'ju',jp:'ニュース'},{w:'student',is:'ju',jp:'学生'},
+    {w:'stupid',is:'ju',jp:'愚かな'},{w:'new',is:'ju',jp:'新しい'},
+    {w:'schedule',is:'ju',jp:'予定 — 英式は /ʃ/'}
+  ]},
+  {id:'uk',nm:'イギリス表現の文',items:[
+    {s:'I reckon we should leave at half past three.',is:'th',jp:'3時半に出るべきだと思います。'},
+    {s:'Could you sort out the paperwork, please?',is:'rl',jp:'書類を片付けてもらえますか。'},
+    {s:'My brother thinks the third one is thirty.',is:'th',jp:'兄は3番目が30だと思っています。'},
+    {s:'Would you like a biscuit with your tea?',is:'vb',jp:'紅茶にビスケットはいかがですか。'},
+    {s:'The lift is on the ground floor.',is:'rl',jp:'エレベーターは1階にあります。'},
+    {s:'It was absolutely brilliant, thanks very much.',is:'rl',jp:'本当に素晴らしかった、ありがとう。'}
+  ]}
+];
+
+// 課題のIPAを辞書から組み立てる
+function targetIpa(item) {
+  if (item.ipa) return item.ipa;
+  if (item.w) return LEX[item.w] || null;
+  const ws = item.s.toLowerCase().replace(/[^a-z' ]/g, '').split(/\s+/).filter(Boolean);
+  const out = [];
+  for (const w of ws) { if (!LEX[w]) return null; out.push(...LEX[w]); }
+  return out;
+}
+
+// ============================================================
+//  採点
+// ============================================================
+function scoreAttempt(item, got, ac) {
+  const tgt = targetIpa(item);
+  if (!tgt) return null;
+  const al = palign(tgt, got);
+  const ins = al.path.filter(x => x.op === 'ins').length;
+  const matched = al.path.filter(x => x.op === 'match').length;
+
+  // 発音の正しさ：余分な音も分母に入れて減点する
+  const acc = Math.round(matched / (tgt.length + ins) * 100);
+
+  // 音素の近さ
+  const near = Math.round(Math.max(0, 1 - al.cost / Math.max(1, tgt.length)) * 100);
+
+  // 聞き取りやすさ：音素の近さ＋音響条件
+  const clar = Math.round(Math.max(0, Math.min(100, near * 0.65 + ac.score * 0.35)));
+
+  // 伝わりやすさ
+  let comp;
+  const trapI = item.tr ? LEX[item.tr] : null;
+  if (trapI) {
+    // 発話が目標語と「紛らわしい語」のどちらに近いかの比で判定する。
+    // 目標どおりなら100、紛らわしい語そのものを言っていれば0、中間なら50。
+    const dT = pcost(tgt, got), dR = pcost(trapI, got);
+    comp = (dT + dR) < 1e-9 ? 100 : Math.round(100 * dR / (dT + dR));
+  } else {
+    // 聞き手が復元できる程度の誤り（距離0.4以下）はそのまま通じると見なす
+    const ok = al.path.filter(x => x.t && x.c <= 0.4).length;
+    comp = Math.round(ok / tgt.length * 100);
+  }
+
+  // 診断
+  const diags = [];
+  for (const x of al.path) {
+    if (x.op === 'ins') {
+      if (x.h === 'r') diags.push('rhotic');
+      else if (FEAT[x.h] && FEAT[x.h].t === 'V') diags.push('extra');
+      else diags.push('extra');
+    } else if (x.op === 'del') {
+      if (x.t === 'j') diags.push('ju');
+      else diags.push(FEAT[x.t] && FEAT[x.t].t === 'C' ? 'clus' : 'drop');
+    } else if (x.op === 'sub') {
+      diags.push(subIssue(x.t, x.h));
+    }
+  }
+  const dl = diags.filter((v, i, a) => v && a.indexOf(v) === i && ISSUES[v]).slice(0, 4);
+  if (item.is && !dl.length && acc < 100) dl.push(item.is);
+
+  return { tgt, got, al, acc, near, clar, comp, ins, dl };
+}
+
+function subIssue(t, h) {
+  const pair = [t, h];
+  const has = (a, b) => (t === a && h === b) || (t === b && h === a);
+  if (has('θ','s')||has('θ','f')||has('θ','t')||has('ð','d')||has('ð','z')||has('ð','s')
+      ||t==='θ'||t==='ð') return 'th';
+  if (has('r','l')) return 'rl';
+  if (has('v','b')) return 'vb';
+  if (has('f','h')) return 'fh';
+  if (has('s','ʃ')||has('z','ʒ')) return 'ssh';
+  if (has('n','ŋ')) return 'nng';
+  if (has('iː','ɪ')) return 'ii';
+  if (has('uː','ʊ')) return 'uu';
+  if (has('æ','ʌ')) return 'ae';
+  if (has('ɑː','æ')) return 'bath';
+  if (has('ɒ','ɑː')||has('ɒ','ɔː')) return 'lot';
+  const A = FEAT[t], B = FEAT[h];
+  if (A && B && A.t === 'V' && B.t === 'V') return 'vow';
+  return 'drop';
+}
+
+// 音響条件のスコアと注意点
+function acousticScore(a, vowelCount) {
+  let s = 100; const notes = [];
+  if (a.db < -44) { s -= 28; notes.push(['音量が小さすぎます', `平均 ${a.db.toFixed(0)} dB。マイクに近づけ、もう少し大きな声で読んでください。`]); }
+  else if (a.db > -7) { s -= 8; notes.push(['音量が大きすぎます', '音が割れると認識精度が落ちます。少し離れてください。']); }
+  if (a.clipped) { s -= 12; notes.push(['音が割れています', 'マイクから少し離してください。']); }
+  if (a.voicedFrames >= 8 && a.semis < 2.5) { s -= 14; notes.push(['抑揚が平坦です', `ピッチの幅が ${a.semis.toFixed(1)} 半音しかありません。英語は強い音と弱い音の高低差でリズムを作ります。`]); }
+  if (a.pauses > 0) { s -= Math.min(20, a.pauses * 9); notes.push([`発話中に ${a.pauses} 回の間があります`, '語の途中で止まると聞き取りにくくなります。ひと息で読み切ってください。']); }
+  const rate = a.speechDur > 0.15 ? vowelCount / a.speechDur : 0;
+  if (rate > 0) {
+    if (rate < 2.2) { s -= 10; notes.push(['ゆっくりすぎます', `${rate.toFixed(1)} 音節/秒。自然な会話は 3.5〜5.5 程度です。`]); }
+    else if (rate > 7) { s -= 10; notes.push(['速すぎます', `${rate.toFixed(1)} 音節/秒。急ぐと子音が落ちやすくなります。`]); }
+  }
+  return { score: Math.max(0, Math.min(100, s)), notes, rate };
+}
+
+// ============================================================
+//  アプリ本体
+// ============================================================
+const DT_MB = { q4f16:197, q8:318, fp16:632, fp32:1260 };
+const MODEL = 'onnx-community/wav2vec2-lv-60-espeak-cv-ft-ONNX';
+const CDN = [
+  'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3/dist/transformers.min.js',
+  'https://unpkg.com/@huggingface/transformers@3/dist/transformers.min.js'
+];
+const STORE = 'bpt_phoneme_v1';
+
+let asr = null, cat = CATS[0], idx = 0, cur = null;
+let stream = null, rec = null, chunks = [], recording = false;
+let acx = null, analyser = null, lvlRaf = null, autoStop = null;
+
+const $ = id => document.getElementById(id);
+
+// ---------- タブ ----------
+function go(v) {
+  document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.v === v));
+  if (v === 'stats') paintStats();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+// ---------- モデル ----------
+async function loadModel() {
+  const dtype = $('dtypeSel').value;
+  $('loadBtn').disabled = true;
+  $('dtypeSel').disabled = true;
+  $('pbar').style.display = '';
+  $('pmsg').textContent = 'ライブラリを取得しています…';
+
+  let TJS = null, lastErr = null;
+  for (const url of CDN) {
+    try { TJS = await import(url); break; } catch (e) { lastErr = e; }
+  }
+  if (!TJS) return modelFail('transformers.js を取得できませんでした。通信環境を確認してください。' + (lastErr ? ' (' + lastErr.message + ')' : ''));
+
+  try {
+    TJS.env.allowLocalModels = false;
+    if (TJS.env.backends && TJS.env.backends.onnx && TJS.env.backends.onnx.wasm)
+      TJS.env.backends.onnx.wasm.proxy = true;
+  } catch (e) {}
+
+  const seen = {};
+  try {
+    asr = await TJS.pipeline('automatic-speech-recognition', MODEL, {
+      dtype,
+      progress_callback: p => {
+        if (p.status === 'progress' && p.file) {
+          seen[p.file] = p;
+          const tot = Object.values(seen).reduce((a, x) => a + (x.total || 0), 0);
+          const got = Object.values(seen).reduce((a, x) => a + (x.loaded || 0), 0);
+          const pc = tot ? Math.round(got / tot * 100) : 0;
+          $('pfill').style.width = pc + '%';
+          $('pmsg').textContent = `ダウンロード中 ${pc}%  (${(got / 1048576).toFixed(0)} / ${(tot / 1048576).toFixed(0)} MB)`;
+        } else if (p.status === 'ready') {
+          $('pmsg').textContent = 'モデルを初期化しています…';
+        } else if (p.status === 'initiate' && p.file) {
+          $('pmsg').textContent = '取得開始: ' + p.file;
+        }
+      }
+    });
+  } catch (e) {
+    return modelFail('モデルの読み込みに失敗しました: ' + (e && e.message ? e.message : e)
+      + '　メモリ不足の場合は、より軽量な q4f16 を選び直してください。');
+  }
+
+  $('mdlBox').className = 'mdl ok';
+  $('mdlBox').innerHTML = `<div class="okline">✅ モデル読み込み完了（${dtype} / 約${DT_MB[dtype]}MB）<span style="color:var(--tx2)">— 以降はキャッシュから起動します</span></div>`;
+  $('mic').disabled = false;
+  $('miclb').textContent = 'タップして読み上げ';
+}
+function modelFail(msg) {
+  $('mdlBox').className = 'mdl err';
+  $('pbar').style.display = 'none';
+  $('pmsg').textContent = '';
+  $('mdlBox').insertAdjacentHTML('beforeend', `<div style="font-size:12.5px;color:#f0a0b0;line-height:1.6;margin-top:10px">⚠️ ${esc(msg)}</div>`);
+  $('loadBtn').disabled = false;
+  $('dtypeSel').disabled = false;
+}
+
+// ---------- ドリル表示 ----------
+function paintChips() {
+  $('chips').innerHTML = CATS.map(c =>
+    `<button class="chip${c.id === cat.id ? ' on' : ''}" onclick="pick('${c.id}')">${esc(c.nm)}</button>`).join('');
+}
+function pick(id) { cat = CATS.find(c => c.id === id) || CATS[0]; idx = 0; paintChips(); load(); }
+function next() { idx = (idx + 1) % cat.items.length; load(); }
+function rnd() { idx = Math.floor(Math.random() * cat.items.length); load(); }
+
+function load() {
+  cur = cat.items[idx];
+  const isS = !!cur.s;
+  $('tk').textContent = isS ? '文' : '単語';
+  $('tg').textContent = isS ? cur.s : cur.w;
+  $('tg').className = 'tg' + (isS ? ' s' : '');
+  const ipa = targetIpa(cur);
+  $('tgipa').textContent = ipa ? '/ ' + ipa.join(' ') + ' /' : '（参照IPA未登録）';
+  $('tgjp').textContent = cur.jp || '';
+  $('tgvs').innerHTML = (!isS && cur.tr)
+    ? `<span>⚠️ 間違えると「${esc(cur.tr)}」になります</span>` : '';
+  $('prog').textContent = `${cat.nm} — ${idx + 1} / ${cat.items.length}`;
+  $('res').innerHTML = '';
+}
+
+// ---------- 録音 ----------
+async function micClick() {
+  if (recording) { stopRec(); return; }
+  if (!asr) { $('miclb').textContent = '先にモデルを読み込んでください'; return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+    });
+  } catch (e) {
+    $('miclb').textContent = e.name === 'NotAllowedError'
+      ? 'マイクが許可されていません。ブラウザの設定で許可してください'
+      : 'マイクにアクセスできませんでした: ' + e.name;
+    return;
+  }
+  chunks = [];
+  try { rec = new MediaRecorder(stream); }
+  catch (e) { $('miclb').textContent = 'この端末では録音できませんでした'; cleanup(); return; }
+  rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  rec.onstop = onStopped;
+  rec.start();
+  recording = true;
+  $('mic').className = 'mic live'; $('mic').textContent = '⏹';
+  $('miclb').className = 'miclb live'; $('miclb').textContent = '録音中… タップで終了';
+  $('res').innerHTML = '';
+  meter();
+  autoStop = setTimeout(() => { if (recording) stopRec(); }, 10000);
+}
+function stopRec() {
+  if (!recording) return;
+  recording = false;
+  clearTimeout(autoStop);
+  try { rec.stop(); } catch (e) {}
+  $('mic').className = 'mic'; $('mic').textContent = '🎙';
+  $('miclb').className = 'miclb'; $('miclb').textContent = '解析しています…';
+}
+function cleanup() {
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  if (lvlRaf) { cancelAnimationFrame(lvlRaf); lvlRaf = null; }
+  if (acx) { try { acx.close(); } catch (e) {} acx = null; analyser = null; }
+  $('lvlf').style.width = '0%';
+}
+function meter() {
+  try {
+    acx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = acx.createMediaStreamSource(stream);
+    analyser = acx.createAnalyser(); analyser.fftSize = 1024;
+    src.connect(analyser);
+    const buf = new Float32Array(analyser.fftSize);
+    const tick = () => {
+      if (!analyser) return;
+      analyser.getFloatTimeDomainData(buf);
+      let e = 0; for (let i = 0; i < buf.length; i++) e += buf[i] * buf[i];
+      const rms = Math.sqrt(e / buf.length);
+      $('lvlf').style.width = Math.min(100, rms * 420) + '%';
+      lvlRaf = requestAnimationFrame(tick);
+    };
+    tick();
+  } catch (e) {}
+}
+
+async function onStopped() {
+  cleanup();
+  if (!chunks.length) { $('miclb').textContent = '音声が取得できませんでした'; return; }
+  let pcm;
+  try { pcm = await to16k(new Blob(chunks, { type: chunks[0].type || 'audio/webm' })); }
+  catch (e) { $('miclb').textContent = '音声の変換に失敗しました: ' + e.message; return; }
+  if (pcm.length < 16000 * 0.2) { $('miclb').textContent = '短すぎます。もう少し長く読み上げてください'; return; }
+
+  let raw = '';
+  try {
+    const out = await asr(pcm);
+    raw = (out && (out.text != null ? out.text : out)) || '';
+  } catch (e) { $('miclb').textContent = '認識に失敗しました: ' + (e.message || e); return; }
+
+  $('miclb').textContent = 'タップして読み上げ';
+  const got = normIpa(raw);
+  const ac = analyseAudio(pcm, 16000);
+  const vCount = got.filter(p => FEAT[p] && FEAT[p].t === 'V').length || 1;
+  const acs = acousticScore(ac, vCount);
+  const r = scoreAttempt(cur, got, acs);
+  if (!r) { $('res').innerHTML = `<div class="card"><div class="note">この課題は参照IPAが未登録のため音素採点ができません。モデルの生出力のみ表示します： <span class="ipa">${esc(raw)}</span></div></div>`; return; }
+  r.raw = raw; r.ac = ac; r.acs = acs;
+  record(r);
+  paint(r);
+}
+
+async function to16k(blob) {
+  const ab = await blob.arrayBuffer();
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const dec = await ctx.decodeAudioData(ab);
+  try { ctx.close(); } catch (e) {}
+  if (Math.abs(dec.sampleRate - 16000) < 1) return dec.getChannelData(0).slice();
+  try {
+    const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(dec.duration * 16000)), 16000);
+    const s = off.createBufferSource(); s.buffer = dec; s.connect(off.destination); s.start();
+    return (await off.startRendering()).getChannelData(0).slice();
+  } catch (e) {
+    // OfflineAudioContext が 16kHz を拒否する環境向けの手動間引き
+    const src = dec.getChannelData(0), ratio = dec.sampleRate / 16000;
+    const out = new Float32Array(Math.floor(src.length / ratio));
+    for (let i = 0; i < out.length; i++) {
+      const p = i * ratio, i0 = Math.floor(p), f = p - i0;
+      out[i] = src[i0] * (1 - f) + (src[i0 + 1] || 0) * f;
+    }
+    return out;
+  }
+}
+
+// ---------- 結果描画 ----------
+function paint(r) {
+  const perfect = r.acc === 100;
+  const col = perfect ? 'var(--gr)' : r.acc >= 70 ? 'var(--or)' : 'var(--rd)';
+  const head = perfect ? 'Spot on! 🎩' : r.acc >= 70 ? 'Almost 🔁' : 'Try again 💪';
+  const accentOnly = !perfect && r.comp >= 85;
+  const sub = perfect ? '参照発音どおりの音素が出ています。'
+    : accentOnly ? '意味は問題なく通じますが、イギリス発音としてずれがあります。'
+    : r.comp <= 25 ? '別の単語として聞き取られる発音になっています。'
+    : '音素のずれがあります。下の診断を確認してください。';
+
+  const bars = [
+    ['発音の正しさ', r.acc, col],
+    ['聞き取りやすさ', r.clar, 'var(--ac2)'],
+    ['伝わりやすさ', r.comp, 'var(--ac)']
+  ];
+
+  const phs = r.al.path.map(x => {
+    if (x.op === 'match') return `<span class="ph ok ipa">${esc(x.t)}</span>`;
+    if (x.op === 'sub') return `<span class="ph sub ipa">${esc(x.t)} → ${esc(x.h)}</span>`;
+    if (x.op === 'del') return `<span class="ph del ipa">${esc(x.t)}</span>`;
+    return `<span class="ph ins ipa">+ ${esc(x.h)}</span>`;
+  }).join('');
+
+  const dgs = r.dl.map(id => {
+    const s = ISSUES[id];
+    return `<div class="dg"><div class="dgh">${esc(s.n)}</div><div class="dgi ipa">${esc(s.ipa)}</div>
+      <div class="dgw">${esc(s.why)}</div><div class="dgf">${esc(s.fix)}</div></div>`;
+  }).join('');
+
+  const axs = r.acs.notes.map(([h, d]) =>
+    `<div class="ax"><div class="axh">⚠️ ${esc(h)}</div><div class="axd">${esc(d)}</div></div>`).join('');
+
+  const a = r.ac;
+  const mt = [
+    ['音量', a.db > -99 ? a.db.toFixed(0) + ' dB' : '—'],
+    ['抑揚の幅', a.semis ? a.semis.toFixed(1) + ' 半音' : '—'],
+    ['速さ', r.acs.rate ? r.acs.rate.toFixed(1) + ' 音節/秒' : '—'],
+    ['長さ', a.speechDur.toFixed(2) + ' 秒'],
+    ['平均の高さ', a.medianF0 ? a.medianF0.toFixed(0) + ' Hz' : '—'],
+    ['発話中の間', a.pauses + ' 回']
+  ].map(([k, v]) => `<div class="mti">${esc(k)}<b>${esc(v)}</b></div>`).join('');
+
+  $('res').innerHTML = `
+  <div class="card">
+    <div class="ct">🏆 採点結果</div>
+    <div class="vd" style="color:${col}">${head}</div>
+    <div class="vdsub">${esc(sub)}</div>
+    <div class="sc">${bars.map(([n, v, c]) => `
+      <div class="scr"><span class="scn">${esc(n)}</span>
+      <div class="scb"><div class="scf" data-w="${v}" style="background:${c}"></div></div>
+      <span class="scv" style="color:${c}">${v}</span></div>`).join('')}</div>
+
+    <div class="cmp">
+      <div class="cmpr"><span class="cmpl">お手本</span><span class="cmpv ipa">${esc(r.tgt.join(' '))}</span></div>
+      <div class="cmpr"><span class="cmpl">あなた</span><span class="cmpv ipa">${esc(r.got.join(' ')) || '—'}</span></div>
+    </div>
+
+    <div class="ct" style="margin-bottom:9px">🔍 音素ごとの結果</div>
+    <div class="phs">${phs}</div>
+
+    ${dgs ? `<div class="ct" style="margin-bottom:9px">🩺 診断と直し方</div>${dgs}` : ''}
+    ${axs ? `<div class="ct" style="margin-bottom:9px">🎚 音響条件</div>${axs}` : ''}
+
+    <div class="ct" style="margin-bottom:9px">📐 測定値</div>
+    <div class="mt">${mt}</div>
+
+    <div class="note">モデルの生出力: <span class="ipa">${esc(r.raw) || '(空)'}</span></div>
+  </div>`;
+
+  requestAnimationFrame(() => {
+    document.querySelectorAll('.scf').forEach(b => { b.style.width = b.dataset.w + '%'; });
+  });
+  $('res').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+// ---------- カスタム ----------
+function useCustom() {
+  const v = $('cin').value.trim();
+  if (!v) return;
+  const isS = /\s/.test(v);
+  const item = isS ? { s: v, jp: '自作の課題' } : { w: v.toLowerCase(), jp: '自作の課題' };
+  if (!targetIpa(item)) {
+    const ws = v.toLowerCase().replace(/[^a-z' ]/g, '').split(/\s+/).filter(Boolean);
+    const miss = ws.filter(w => !LEX[w]);
+    $('cmsg').textContent = '⚠️ 辞書に無い語があるため音素採点ができません: ' + miss.join(', ');
+    return;
+  }
+  $('cmsg').textContent = '';
+  let c = CATS.find(x => x.id === 'custom');
+  if (c) c.items = [item]; else CATS.push({ id: 'custom', nm: '✏️ カスタム', items: [item] });
+  cat = CATS.find(x => x.id === 'custom'); idx = 0;
+  paintChips(); load(); go('drill');
+}
+
+// ---------- 弱点 ----------
+function loadS() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch (e) { return {}; } }
+function saveS(s) { try { localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} }
+function record(r) {
+  const s = loadS();
+  const keys = r.dl.length ? r.dl : (r.acc === 100 && cur.is ? [cur.is] : []);
+  const all = new Set(keys);
+  if (cur.is) all.add(cur.is);
+  for (const k of all) {
+    if (!ISSUES[k]) continue;
+    s[k] = s[k] || { a: 0, f: 0 };
+    s[k].a++;
+    if (r.dl.indexOf(k) >= 0) s[k].f++;
+  }
+  saveS(s);
+}
+function paintStats() {
+  const s = loadS();
+  const rows = Object.keys(s).filter(k => ISSUES[k] && s[k].a > 0)
+    .map(k => ({ k, a: s[k].a, f: s[k].f, r: s[k].f / s[k].a }))
+    .sort((x, y) => y.r - x.r || y.a - x.a);
+  if (!rows.length) {
+    $('statSlot').innerHTML = '<div class="empty">まだ記録がありません。<br>ドリルを試すと苦手な音がここに集まります。</div>';
+    return;
+  }
+  $('statSlot').innerHTML = rows.map(r => `
+    <div class="str"><span class="strn">${esc(ISSUES[r.k].n)}</span>
+    <div class="strb"><div class="strf" style="width:${Math.round(r.r * 100)}%"></div></div>
+    <span class="strv">${r.f}/${r.a}</span></div>`).join('')
+    + `<div style="font-size:11px;color:var(--tx2);line-height:1.6;margin-top:12px">失敗回数 / 挑戦回数。記録はこの端末のブラウザ内にのみ保存されます。</div>
+       <button class="dang" onclick="wipe()">記録を消去する</button>`;
+}
+function wipe() { try { localStorage.removeItem(STORE); } catch (e) {} paintStats(); }
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+    ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' })[c]);
+}
+
+$('lexn').textContent = Object.keys(LEX).length;
+paintChips(); load();
+if (!navigator.mediaDevices || !window.MediaRecorder) {
+  $('miclb').textContent = 'この環境では録音できません（HTTPS で開いてください）';
+}
+if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+  $('mdlBox').insertAdjacentHTML('afterbegin',
+    '<div style="background:rgba(240,160,75,.14);border:1px solid rgba(240,160,75,.35);border-radius:9px;padding:10px 12px;font-size:12px;color:#f7c58c;line-height:1.6;margin-bottom:12px">⚠️ HTTPS で開かれていません。マイクは HTTPS か localhost でのみ使用できます。GitHub Pages などに置いて開いてください。</div>');
+}
+
+</script>
+</body>
+</html>
