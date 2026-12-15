@@ -65,10 +65,10 @@
   <h3>🧠 音素認識モデルの読み込み</h3>
   <p>発音を音素単位で採点するため、ブラウザ内で動くモデルを読み込みます。初回のみダウンロードが発生し、以降はブラウザにキャッシュされます。通信はモデルの取得だけで、<b style="color:var(--tx)">あなたの音声は端末の外に一切出ません</b>。</p>
   <select class="sel" id="dtypeSel">
-    <option value="q4f16">軽量 197MB — q4f16（スマホ向け・精度やや低下）</option>
-    <option value="q8" selected>推奨 318MB — 8bit量子化（精度と容量のバランス）</option>
-    <option value="fp16">高精度 632MB — fp16</option>
-    <option value="fp32">最高精度 1.26GB — 無圧縮（Wi-Fi必須）</option>
+    <option value="int8" selected>推奨 318MB — 8bit（互換性が最も高い）</option>
+    <option value="bnb4">最小 223MB — 4bit（スマホ向け・動かない端末あり）</option>
+    <option value="q4">小 242MB — 4bit（同上）</option>
+    <option value="fp32">最高精度 1.26GB — 無圧縮（パソコン向け）</option>
   </select>
   <button class="bigbtn" id="loadBtn" onclick="loadModel()">モデルを読み込む</button>
   <div class="pbar" id="pbar" style="display:none"><div class="pfill" id="pfill"></div></div>
@@ -202,9 +202,10 @@
     <div class="ct">ℹ️ 採点の仕組みと限界</div>
     <div style="font-size:12.5px;line-height:1.8;color:var(--tx2)">
       <p style="margin-bottom:12px"><b style="color:var(--tx)">音素認識モデル</b><br>
-      wav2vec2-lv-60-espeak-cv-ft を ONNX 化したものを transformers.js でブラウザ内実行します。
+      wav2vec2-lv-60-espeak-cv-ft を ONNX 化したものを onnxruntime-web でブラウザ内実行します。
       単語単位ではなく音素単位でIPAを出力するため、言語モデルによる「正解への補正」が働きません。
-      つまり実際に出した音がそのまま見えます。</p>
+      つまり実際に出した音がそのまま見えます。CTC の出力は自前で貪欲デコードしています
+      （このモデルには tokenizer.json が無く、既製のパイプラインが使えないためです）。</p>
 
       <p style="margin-bottom:12px"><b style="color:var(--tx)">3つの指標</b><br>
       <b style="color:var(--tx)">発音の正しさ</b>＝参照IPAと一致した音素の割合。余分な音も分母に入れて減点します。<br>
@@ -865,15 +866,26 @@ function acousticScore(a, vowelCount) {
 // ============================================================
 //  アプリ本体
 // ============================================================
-const DT_MB = { q4f16:197, q8:318, fp16:632, fp32:1260 };
-const MODEL = 'onnx-community/wav2vec2-lv-60-espeak-cv-ft-ONNX';
-const CDN = [
-  'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3/dist/transformers.min.js',
-  'https://unpkg.com/@huggingface/transformers@3/dist/transformers.min.js'
+// このリポジトリには tokenizer.json が無く、transformers.js のパイプラインは起動できない。
+// そのため ONNX を直接実行し、CTC のデコードは自前で行う。
+const HF = 'https://huggingface.co/onnx-community/wav2vec2-lv-60-espeak-cv-ft-ONNX/resolve/main/';
+const MODELS = {
+  bnb4: { f:'model_bnb4.onnx',      mb:223 },
+  q4:   { f:'model_q4.onnx',        mb:242 },
+  int8: { f:'model_quantized.onnx', mb:318 },
+  fp32: { f:'model.onnx',           mb:1260 }
+};
+const ORT_BASES = [
+  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1/dist/',
+  'https://unpkg.com/onnxruntime-web@1/dist/'
 ];
+const ORT_FILES = ['ort.min.js', 'ort.all.min.js', 'ort.wasm.min.js'];
 const STORE = 'bpt_phoneme_v1';
+const CACHE = 'bpt-models-v1';
 
-let asr = null, cat = CATS[0], idx = 0, cur = null;
+let ort = null, session = null, id2tok = null, blankId = 0, specials = null;
+let inName = '', wantMask = false, outName = '';
+let cat = CATS[0], idx = 0, cur = null;
 let stream = null, rec = null, chunks = [], recording = false;
 let acx = null, analyser = null, lvlRaf = null, autoStop = null;
 
@@ -888,53 +900,155 @@ function go(v) {
 }
 
 // ---------- モデル ----------
+function injectScript(src) {
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = src; s.async = true;
+    s.onload = () => res();
+    s.onerror = () => { s.remove(); rej(new Error(src)); };
+    document.head.appendChild(s);
+  });
+}
+async function loadOrt() {
+  for (const b of ORT_BASES) for (const f of ORT_FILES) {
+    try {
+      await injectScript(b + f);
+      if (window.ort && window.ort.InferenceSession) {
+        try { window.ort.env.wasm.wasmPaths = b; } catch (e) {}
+        try { window.ort.env.wasm.numThreads = 1; } catch (e) {}
+        return window.ort;
+      }
+    } catch (e) {}
+  }
+  throw new Error('onnxruntime-web を読み込めませんでした');
+}
+
+// 進捗つき取得。Cache API に入れて2回目以降はダウンロードしない
+async function getBytes(url, onProg) {
+  let cache = null;
+  try { cache = await caches.open(CACHE); } catch (e) {}
+  if (cache) {
+    try {
+      const hit = await cache.match(url);
+      if (hit) { onProg(1, 1, true); return await hit.arrayBuffer(); }
+    } catch (e) {}
+  }
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('HTTP ' + res.status + ' — ' + url);
+  if (cache) { try { cache.put(url, res.clone()).catch(() => {}); } catch (e) {} }
+
+  const total = +(res.headers.get('content-length') || 0);
+  const reader = res.body.getReader();
+  let got = 0;
+  if (total) {
+    const buf = new Uint8Array(total);
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf.set(value, got); got += value.length;
+      onProg(got, total, false);
+    }
+    return buf.buffer;
+  }
+  const parts = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value); got += value.length; onProg(got, 0, false);
+  }
+  const buf = new Uint8Array(got); let o = 0;
+  for (const p of parts) { buf.set(p, o); o += p.length; }
+  return buf.buffer;
+}
+
 async function loadModel() {
-  const dtype = $('dtypeSel').value;
+  const key = $('dtypeSel').value;
+  const m = MODELS[key];
   $('loadBtn').disabled = true;
   $('dtypeSel').disabled = true;
   $('pbar').style.display = '';
-  $('pmsg').textContent = 'ライブラリを取得しています…';
+  $('pmsg').textContent = '実行エンジンを読み込んでいます…';
 
-  let TJS = null, lastErr = null;
-  for (const url of CDN) {
-    try { TJS = await import(url); break; } catch (e) { lastErr = e; }
-  }
-  if (!TJS) return modelFail('transformers.js を取得できませんでした。通信環境を確認してください。' + (lastErr ? ' (' + lastErr.message + ')' : ''));
+  try { ort = await loadOrt(); }
+  catch (e) { return modelFail('実行エンジン（onnxruntime-web）を取得できませんでした。通信環境を確認してください。'); }
 
+  // 音素の語彙を取得
+  $('pmsg').textContent = '音素の語彙を取得しています…';
   try {
-    TJS.env.allowLocalModels = false;
-    if (TJS.env.backends && TJS.env.backends.onnx && TJS.env.backends.onnx.wasm)
-      TJS.env.backends.onnx.wasm.proxy = true;
-  } catch (e) {}
+    const v = await (await fetch(HF + 'vocab.json')).json();
+    id2tok = [];
+    for (const [tok, id] of Object.entries(v)) id2tok[id] = tok;
+    blankId = (v['<pad>'] !== undefined) ? v['<pad>'] : 0;
+    specials = new Set(['<pad>', '<s>', '</s>', '<unk>', '|']);
+  } catch (e) { return modelFail('音素の語彙（vocab.json）を取得できませんでした: ' + e.message); }
 
-  const seen = {};
+  // モデル本体
+  let bytes;
   try {
-    asr = await TJS.pipeline('automatic-speech-recognition', MODEL, {
-      dtype,
-      progress_callback: p => {
-        if (p.status === 'progress' && p.file) {
-          seen[p.file] = p;
-          const tot = Object.values(seen).reduce((a, x) => a + (x.total || 0), 0);
-          const got = Object.values(seen).reduce((a, x) => a + (x.loaded || 0), 0);
-          const pc = tot ? Math.round(got / tot * 100) : 0;
-          $('pfill').style.width = pc + '%';
-          $('pmsg').textContent = `ダウンロード中 ${pc}%  (${(got / 1048576).toFixed(0)} / ${(tot / 1048576).toFixed(0)} MB)`;
-        } else if (p.status === 'ready') {
-          $('pmsg').textContent = 'モデルを初期化しています…';
-        } else if (p.status === 'initiate' && p.file) {
-          $('pmsg').textContent = '取得開始: ' + p.file;
-        }
-      }
+    bytes = await getBytes(HF + 'onnx/' + m.f, (got, total, cached) => {
+      if (cached) { $('pfill').style.width = '100%'; $('pmsg').textContent = 'キャッシュから読み込み中…'; return; }
+      const pc = total ? Math.round(got / total * 100) : 0;
+      $('pfill').style.width = pc + '%';
+      $('pmsg').textContent = total
+        ? `ダウンロード中 ${pc}%  (${(got / 1048576).toFixed(0)} / ${(total / 1048576).toFixed(0)} MB)`
+        : `ダウンロード中 ${(got / 1048576).toFixed(0)} MB`;
     });
+  } catch (e) { return modelFail('モデルを取得できませんでした: ' + e.message); }
+
+  $('pmsg').textContent = 'モデルを初期化しています…（30秒ほどかかることがあります）';
+  await new Promise(r => setTimeout(r, 50));
+  try {
+    session = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
   } catch (e) {
-    return modelFail('モデルの読み込みに失敗しました: ' + (e && e.message ? e.message : e)
-      + '　メモリ不足の場合は、より軽量な q4f16 を選び直してください。');
+    return modelFail('モデルを初期化できませんでした: ' + (e && e.message ? e.message : e)
+      + '　4bit版はブラウザによっては動きません。318MB の 8bit 版をお試しください。');
   }
+  bytes = null;
+
+  inName = session.inputNames[0];
+  wantMask = session.inputNames.indexOf('attention_mask') >= 0;
+  outName = session.outputNames[0];
 
   $('mdlBox').className = 'mdl ok';
-  $('mdlBox').innerHTML = `<div class="okline">✅ モデル読み込み完了（${dtype} / 約${DT_MB[dtype]}MB）<span style="color:var(--tx2)">— 以降はキャッシュから起動します</span></div>`;
+  $('mdlBox').innerHTML = `<div class="okline">✅ 読み込み完了（約${m.mb}MB）<span style="color:var(--tx2)">— 次回からはキャッシュを使います</span></div>`;
   $('mic').disabled = false;
   $('miclb').textContent = 'タップして読み上げ';
+}
+
+// 波形を正規化して推論し、CTC を貪欲デコードして音素列を返す
+async function recognize(pcm) {
+  let mean = 0;
+  for (let i = 0; i < pcm.length; i++) mean += pcm[i];
+  mean /= pcm.length;
+  let varr = 0;
+  for (let i = 0; i < pcm.length; i++) { const d = pcm[i] - mean; varr += d * d; }
+  const sd = Math.sqrt(varr / pcm.length) + 1e-7;
+  const x = new Float32Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) x[i] = (pcm[i] - mean) / sd;
+
+  const feeds = {};
+  feeds[inName] = new ort.Tensor('float32', x, [1, x.length]);
+  if (wantMask) {
+    const am = new BigInt64Array(x.length);
+    am.fill(1n);
+    feeds['attention_mask'] = new ort.Tensor('int64', am, [1, x.length]);
+  }
+  const out = await session.run(feeds);
+  const lg = out[outName];
+  const T = lg.dims[1], V = lg.dims[2], d = lg.data;
+
+  const toks = [];
+  let prev = -1;
+  for (let t = 0; t < T; t++) {
+    let bi = 0, bv = -Infinity, base = t * V;
+    for (let k = 0; k < V; k++) { const val = d[base + k]; if (val > bv) { bv = val; bi = k; } }
+    if (bi !== prev && bi !== blankId) {
+      const tk = id2tok[bi];
+      if (tk && !specials.has(tk)) toks.push(tk);
+    }
+    prev = bi;
+  }
+  return toks.join(' ');
 }
 function modelFail(msg) {
   $('mdlBox').className = 'mdl err';
@@ -972,7 +1086,7 @@ function load() {
 // ---------- 録音 ----------
 async function micClick() {
   if (recording) { stopRec(); return; }
-  if (!asr) { $('miclb').textContent = '先にモデルを読み込んでください'; return; }
+  if (!session) { $('miclb').textContent = '先にモデルを読み込んでください'; return; }
   try {
     stream = await navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false }
@@ -1038,10 +1152,10 @@ async function onStopped() {
   if (pcm.length < 16000 * 0.2) { $('miclb').textContent = '短すぎます。もう少し長く読み上げてください'; return; }
 
   let raw = '';
-  try {
-    const out = await asr(pcm);
-    raw = (out && (out.text != null ? out.text : out)) || '';
-  } catch (e) { $('miclb').textContent = '認識に失敗しました: ' + (e.message || e); return; }
+  $('miclb').textContent = '音素を解析しています…';
+  await new Promise(r => setTimeout(r, 60)); // 表示を描画してから重い処理に入る
+  try { raw = await recognize(pcm); }
+  catch (e) { $('miclb').textContent = '認識に失敗しました: ' + (e.message || e); return; }
 
   $('miclb').textContent = 'タップして読み上げ';
   const got = normIpa(raw);
@@ -1215,6 +1329,12 @@ $('lexn').textContent = Object.keys(LEX).length;
 paintChips(); load();
 if (!navigator.mediaDevices || !window.MediaRecorder) {
   $('miclb').textContent = 'この環境では録音できません（HTTPS で開いてください）';
+}
+// iOS はタブあたりのメモリ上限が厳しく、大きなモデルで落ちることがある
+if (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+  $('mdlBox').insertAdjacentHTML('afterbegin',
+    '<div style="background:rgba(240,160,75,.14);border:1px solid rgba(240,160,75,.35);border-radius:9px;padding:10px 12px;font-size:12px;color:#f7c58c;line-height:1.6;margin-bottom:12px">📱 iPhone / iPad はタブのメモリ上限が厳しく、読み込み中にページが再読み込みされることがあります。その場合は 223MB の 4bit 版を試し、それでも落ちるならパソコンの Chrome でお使いください。</div>');
 }
 if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
   $('mdlBox').insertAdjacentHTML('afterbegin',
