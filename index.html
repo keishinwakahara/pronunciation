@@ -876,14 +876,15 @@ const MODELS = {
   fp32: { f:'model.onnx',           mb:1260 }
 };
 const ORT_BASES = [
-  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1/dist/',
-  'https://unpkg.com/onnxruntime-web@1/dist/'
+  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/',
+  'https://unpkg.com/onnxruntime-web@1.31.1/dist/',
+  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1/dist/'
 ];
-const ORT_FILES = ['ort.min.js', 'ort.all.min.js', 'ort.wasm.min.js'];
+const ORT_FILES = ['ort.wasm.min.js', 'ort.min.js', 'ort.all.min.js'];
 const STORE = 'bpt_phoneme_v1';
 const CACHE = 'bpt-models-v1';
 
-let ort = null, session = null, id2tok = null, blankId = 0, specials = null;
+let ORT = null, session = null, id2tok = null, blankId = 0, specials = null;
 let inName = '', wantMask = false, outName = '';
 let cat = CATS[0], idx = 0, cur = null;
 let stream = null, rec = null, chunks = [], recording = false;
@@ -910,17 +911,22 @@ function injectScript(src) {
   });
 }
 async function loadOrt() {
+  const log = [];
   for (const b of ORT_BASES) for (const f of ORT_FILES) {
+    const tag = b.split('/')[2].split('.')[0] + ' ' + f.replace('.min.js', '');
     try {
       await injectScript(b + f);
-      if (window.ort && window.ort.InferenceSession) {
-        try { window.ort.env.wasm.wasmPaths = b; } catch (e) {}
-        try { window.ort.env.wasm.numThreads = 1; } catch (e) {}
-        return window.ort;
-      }
-    } catch (e) {}
+    } catch (e) { log.push(tag + '→取得失敗'); continue; }
+    const g = (typeof window !== 'undefined' && window.ort) || (typeof globalThis !== 'undefined' && globalThis.ort);
+    if (g && g.InferenceSession) {
+      try { g.env.wasm.wasmPaths = b; } catch (e) {}
+      try { g.env.wasm.numThreads = 1; } catch (e) {}
+      try { g.env.wasm.proxy = false; } catch (e) {}
+      return g;
+    }
+    log.push(tag + '→読めたが起動せず');
   }
-  throw new Error('onnxruntime-web を読み込めませんでした');
+  throw new Error(log.join(' / '));
 }
 
 // 進捗つき取得。Cache API に入れて2回目以降はダウンロードしない
@@ -969,8 +975,8 @@ async function loadModel() {
   $('pbar').style.display = '';
   $('pmsg').textContent = '実行エンジンを読み込んでいます…';
 
-  try { ort = await loadOrt(); }
-  catch (e) { return modelFail('実行エンジン（onnxruntime-web）を取得できませんでした。通信環境を確認してください。'); }
+  try { ORT = await loadOrt(); }
+  catch (e) { return modelFail('実行エンジンを起動できませんでした。試した結果: ' + (e.message || e)); }
 
   // 音素の語彙を取得
   $('pmsg').textContent = '音素の語彙を取得しています…';
@@ -998,7 +1004,7 @@ async function loadModel() {
   $('pmsg').textContent = 'モデルを初期化しています…（30秒ほどかかることがあります）';
   await new Promise(r => setTimeout(r, 50));
   try {
-    session = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
+    session = await ORT.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
   } catch (e) {
     return modelFail('モデルを初期化できませんでした: ' + (e && e.message ? e.message : e)
       + '　4bit版はブラウザによっては動きません。318MB の 8bit 版をお試しください。');
@@ -1027,11 +1033,11 @@ async function recognize(pcm) {
   for (let i = 0; i < pcm.length; i++) x[i] = (pcm[i] - mean) / sd;
 
   const feeds = {};
-  feeds[inName] = new ort.Tensor('float32', x, [1, x.length]);
+  feeds[inName] = new ORT.Tensor('float32', x, [1, x.length]);
   if (wantMask) {
     const am = new BigInt64Array(x.length);
     am.fill(1n);
-    feeds['attention_mask'] = new ort.Tensor('int64', am, [1, x.length]);
+    feeds['attention_mask'] = new ORT.Tensor('int64', am, [1, x.length]);
   }
   const out = await session.run(feeds);
   const lg = out[outName];
