@@ -63,7 +63,8 @@
 </style>
 <div class="mdl" id="mdlBox">
   <h3>🧠 音素認識モデルの読み込み</h3>
-  <p>発音を音素単位で採点するため、ブラウザ内で動くモデルを読み込みます。初回のみダウンロードが発生し、以降はブラウザにキャッシュされます。通信はモデルの取得だけで、<b style="color:var(--tx)">あなたの音声は端末の外に一切出ません</b>。</p>
+  <p>発音を音素単位で採点するため、ブラウザ内で動くモデルを読み込みます。<b style="color:var(--tx)">ダウンロードは初回だけ</b>で、2回目以降はこの画面を飛ばして自動で復元します。通信はモデルの取得だけで、<b style="color:var(--tx)">あなたの音声は端末の外に一切出ません</b>。</p>
+  <p style="font-size:11.5px">iPhone / iPad は、しばらく開かないとブラウザが保存データを消すことがあります。その場合は再ダウンロードになります。共有ボタンから<b style="color:var(--tx)">ホーム画面に追加</b>しておくと残りやすくなります。</p>
   <select class="sel" id="dtypeSel">
     <option value="int8" selected>推奨 318MB — 8bit（互換性が最も高い）</option>
     <option value="bnb4">最小 223MB — 4bit（スマホ向け・動かない端末あり）</option>
@@ -1015,8 +1016,10 @@ async function loadModel() {
   wantMask = session.inputNames.indexOf('attention_mask') >= 0;
   outName = session.outputNames[0];
 
+  try { localStorage.setItem('bpt_dtype', key); } catch (e) {}
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
   $('mdlBox').className = 'mdl ok';
-  $('mdlBox').innerHTML = `<div class="okline">✅ 読み込み完了（約${m.mb}MB）<span style="color:var(--tx2)">— 次回からはキャッシュを使います</span></div>`;
+  $('mdlBox').innerHTML = `<div class="okline">✅ 準備完了（約${m.mb}MB）<span style="color:var(--tx2)">— 次回は自動で復元します</span></div>`;
   $('mic').disabled = false;
   $('miclb').textContent = 'タップして読み上げ';
 }
@@ -1330,6 +1333,23 @@ function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
     ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' })[c]);
 }
+
+// 起動時：モデルがキャッシュ済みなら、ボタンを押さずに自動で復元する
+async function autoLoad() {
+  let key = null;
+  try { key = localStorage.getItem('bpt_dtype'); } catch (e) {}
+  if (!key || !MODELS[key]) return;
+  let cached = false;
+  try {
+    const c = await caches.open(CACHE);
+    cached = !!(await c.match(HF + 'onnx/' + MODELS[key].f));
+  } catch (e) {}
+  if (!cached) return;
+  $('dtypeSel').value = key;
+  $('pmsg').textContent = '保存済みのモデルを復元しています…';
+  loadModel();
+}
+autoLoad();
 
 $('lexn').textContent = Object.keys(LEX).length;
 paintChips(); load();
