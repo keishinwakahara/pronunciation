@@ -116,13 +116,22 @@
     <div class="tgipa ipa" id="tgipa"></div>
     <div class="tgjp" id="tgjp"></div>
     <div class="tgvs" id="tgvs"></div>
+    <div class="row">
+      <button class="btn" id="btnSpeak" onclick="speakTarget(1)">🔊 お手本</button>
+      <button class="btn" id="btnSpeakSlow" onclick="speakTarget(.6)">🐢 ゆっくり</button>
+    </div>
     <button class="mic" id="mic" onclick="micClick()" disabled>🎙</button>
     <div class="miclb" id="miclb">モデルを読み込んでください</div>
     <div class="lvl"><div class="lvlf" id="lvlf"></div></div>
     <div class="row">
+      <button class="btn" id="btnPlay" onclick="playRec(1)" disabled>▶️ 録音を再生</button>
+      <button class="btn" id="btnPlaySlow" onclick="playRec(.55)" disabled>🐢 ゆっくり</button>
+    </div>
+    <div class="row">
       <button class="btn" onclick="next()">次へ →</button>
       <button class="btn" onclick="rnd()">🎲 ランダム</button>
     </div>
+    <div id="voiceNote" style="font-size:11px;color:var(--tx2);line-height:1.5;margin-top:9px;text-align:center"></div>
     <div class="prog" id="prog"></div>
   </div>
   <div id="res"></div>
@@ -889,6 +898,7 @@ let ORT = null, session = null, id2tok = null, blankId = 0, specials = null;
 let inName = '', wantMask = false, outName = '';
 let cat = CATS[0], idx = 0, cur = null;
 let stream = null, rec = null, chunks = [], recording = false;
+let lastUrl = null, voices = [];
 let acx = null, analyser = null, lvlRaf = null, autoStop = null;
 
 const $ = id => document.getElementById(id);
@@ -1090,6 +1100,50 @@ function load() {
     ? `<span>⚠️ 間違えると「${esc(cur.tr)}」になります</span>` : '';
   $('prog').textContent = `${cat.nm} — ${idx + 1} / ${cat.items.length}`;
   $('res').innerHTML = '';
+  // 前の課題の録音は別物なので再生できないようにする
+  try { if (lastUrl) URL.revokeObjectURL(lastUrl); } catch (e) {}
+  lastUrl = null;
+  $('btnPlay').disabled = true;
+  $('btnPlaySlow').disabled = true;
+}
+
+// ---------- 再生・お手本 ----------
+function loadVoices() { try { voices = window.speechSynthesis ? (speechSynthesis.getVoices() || []) : []; } catch (e) { voices = []; } }
+function pickVoice() {
+  const gb = voices.filter(v => /^en[-_]GB/i.test(v.lang));
+  if (gb.length) return gb[0];
+  const en = voices.filter(v => /^en/i.test(v.lang));
+  return en[0] || null;
+}
+function noteVoice() {
+  const el = $('voiceNote'); if (!el) return;
+  if (!window.speechSynthesis) { el.textContent = 'この環境ではお手本の読み上げが使えません'; return; }
+  const v = pickVoice();
+  el.textContent = v
+    ? 'お手本の声: ' + v.name + '（' + v.lang + '）— 端末に入っている音声です'
+    : 'お手本の声を取得中…';
+}
+function speakTarget(rate) {
+  if (!window.speechSynthesis || !cur) return;
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(cur.s || cur.w);
+    u.lang = 'en-GB';
+    u.rate = rate;
+    const v = pickVoice(); if (v) u.voice = v;
+    speechSynthesis.speak(u);
+  } catch (e) {}
+}
+function playRec(rate) {
+  if (!lastUrl) return;
+  try {
+    const a = new Audio(lastUrl);
+    a.playbackRate = rate;
+    if ('preservesPitch' in a) a.preservesPitch = true;
+    if ('mozPreservesPitch' in a) a.mozPreservesPitch = true;
+    if ('webkitPreservesPitch' in a) a.webkitPreservesPitch = true;
+    a.play().catch(() => {});
+  } catch (e) {}
 }
 
 // ---------- 録音 ----------
@@ -1155,8 +1209,13 @@ function meter() {
 async function onStopped() {
   cleanup();
   if (!chunks.length) { $('miclb').textContent = '音声が取得できませんでした'; return; }
+  const blob = new Blob(chunks, { type: chunks[0].type || 'audio/webm' });
+  try { if (lastUrl) URL.revokeObjectURL(lastUrl); } catch (e) {}
+  lastUrl = URL.createObjectURL(blob);
+  $('btnPlay').disabled = false;
+  $('btnPlaySlow').disabled = false;
   let pcm;
-  try { pcm = await to16k(new Blob(chunks, { type: chunks[0].type || 'audio/webm' })); }
+  try { pcm = await to16k(blob); }
   catch (e) { $('miclb').textContent = '音声の変換に失敗しました: ' + e.message; return; }
   if (pcm.length < 16000 * 0.2) { $('miclb').textContent = '短すぎます。もう少し長く読み上げてください'; return; }
 
@@ -1252,6 +1311,16 @@ function paint(r) {
       <div class="scr"><span class="scn">${esc(n)}</span>
       <div class="scb"><div class="scf" data-w="${v}" style="background:${c}"></div></div>
       <span class="scv" style="color:${c}">${v}</span></div>`).join('')}</div>
+
+    <div class="ct" style="margin-bottom:9px">🎧 聞き比べ</div>
+    <div class="row" style="margin-top:0">
+      <button class="btn" onclick="speakTarget(.6)">🔊 お手本をゆっくり</button>
+      <button class="btn" onclick="playRec(.55)">🐢 自分をゆっくり</button>
+    </div>
+    <div class="row" style="margin-bottom:13px">
+      <button class="btn" onclick="speakTarget(1)">🔊 お手本</button>
+      <button class="btn" onclick="playRec(1)">▶️ 自分の録音</button>
+    </div>
 
     <div class="cmp">
       <div class="cmpr"><span class="cmpl">お手本</span><span class="cmpv ipa">${esc(r.tgt.join(' '))}</span></div>
@@ -1349,6 +1418,9 @@ async function autoLoad() {
   $('pmsg').textContent = '保存済みのモデルを復元しています…';
   loadModel();
 }
+loadVoices(); noteVoice();
+try { if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => { loadVoices(); noteVoice(); }; } catch (e) {}
+
 autoLoad();
 
 $('lexn').textContent = Object.keys(LEX).length;
