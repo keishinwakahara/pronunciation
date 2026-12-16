@@ -37,6 +37,7 @@
   <nav class="tabs">
     <button class="tab on" data-v="drill" onclick="go('drill')">🎯 ドリル</button>
     <button class="tab" data-v="custom" onclick="go('custom')">✏️ カスタム</button>
+    <button class="tab" data-v="hist" onclick="go('hist')">📝 履歴</button>
     <button class="tab" data-v="stats" onclick="go('stats')">📊 弱点</button>
     <button class="tab" data-v="about" onclick="go('about')">ℹ️ 仕組み</button>
   </nav>
@@ -202,6 +203,49 @@
   .dang{background:transparent;border:1px solid rgba(224,84,112,.35);border-radius:10px;padding:11px;
     color:#f0a0b0;font-size:13px;cursor:pointer;width:100%;margin-top:6px}
 </style>
+<style>
+  .sum{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:14px}
+  .sumi{flex:1;min-width:88px;background:var(--sf2);border-radius:9px;padding:10px;text-align:center}
+  .sumi span{font-size:10.5px;color:var(--tx2);display:block}
+  .sumi b{font-size:19px;display:block;margin-top:3px}
+  .chartwrap{background:var(--sf2);border-radius:10px;padding:12px 10px 8px;margin-bottom:14px}
+  .charttitle{font-size:11px;color:var(--tx2);margin-bottom:8px;padding-left:2px}
+  .hrow{background:var(--sf2);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+  .hhead{display:flex;align-items:baseline;gap:8px;margin-bottom:5px}
+  .hw{font-size:15px;font-weight:700;flex:1;word-break:break-word}
+  .hs{font-size:12px;font-weight:700}
+  .hd{font-size:10.5px;color:var(--tx2)}
+  .hipa{font-size:12px;color:var(--tx2);margin:4px 0 7px;word-break:break-word}
+  .hipa b{color:var(--tx)}
+  .hbtns{display:flex;gap:6px}
+  .hb{flex:1;background:rgba(255,255,255,.05);border:1px solid var(--bd);border-radius:8px;
+    padding:7px;color:var(--tx);font-size:11.5px;cursor:pointer}
+  .hb:disabled{opacity:.35}
+</style>
+<section class="view" id="v-hist">
+  <div class="card">
+    <div class="ct">📝 練習の記録</div>
+    <div id="histSum"></div>
+    <div id="histChart"></div>
+    <div id="histList"></div>
+  </div>
+  <div class="card">
+    <div class="ct">💾 バックアップ</div>
+    <div style="font-size:12px;color:var(--tx2);line-height:1.65;margin-bottom:11px">
+      記録はこの端末のブラウザ内にのみ保存されます。別の端末に移したいときや、
+      ブラウザが保存データを消す前に残しておきたいときは、ファイルに書き出してください。
+      <b style="color:var(--tx)">点数と音素の記録のみ</b>で、録音の音声は含まれません（容量が大きいため）。
+    </div>
+    <div class="row" style="margin-top:0">
+      <button class="btn" onclick="exportHist()">⬇️ 書き出す</button>
+      <button class="btn" onclick="document.getElementById('impf').click()">⬆️ 読み込む</button>
+    </div>
+    <input type="file" id="impf" accept="application/json,.json" style="display:none" onchange="importHist(this)">
+    <div id="impmsg" style="font-size:11.5px;color:var(--tx2);line-height:1.6;margin-top:9px"></div>
+    <button class="dang" onclick="wipeHist()" style="margin-top:12px">記録をすべて消去する</button>
+  </div>
+</section>
+
 <section class="view" id="v-stats">
   <div class="card"><div class="ct">📊 苦手な音（失敗率順）</div><div id="statSlot"></div></div>
 </section>
@@ -908,6 +952,7 @@ function go(v) {
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.v === v));
   if (v === 'stats') paintStats();
+  if (v === 'hist') paintHist();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -1234,6 +1279,7 @@ async function onStopped() {
   if (!r) { $('res').innerHTML = `<div class="card"><div class="note">この課題は参照IPAが未登録のため音素採点ができません。モデルの生出力のみ表示します： <span class="ipa">${esc(raw)}</span></div></div>`; return; }
   r.raw = raw; r.ac = ac; r.acs = acs;
   record(r);
+  saveAttempt(r, blob);
   paint(r);
 }
 
@@ -1437,6 +1483,233 @@ if (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
 if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
   $('mdlBox').insertAdjacentHTML('afterbegin',
     '<div style="background:rgba(240,160,75,.14);border:1px solid rgba(240,160,75,.35);border-radius:9px;padding:10px 12px;font-size:12px;color:#f7c58c;line-height:1.6;margin-bottom:12px">⚠️ HTTPS で開かれていません。マイクは HTTPS か localhost でのみ使用できます。GitHub Pages などに置いて開いてください。</div>');
+}
+
+// ============================================================
+//  練習記録（IndexedDB）— 端末内のみ。ログインもサーバーも使わない
+// ============================================================
+const DBNAME = 'bpt_hist', DBVER = 1, SREC = 'attempts';
+const KEEP_AUDIO = 120;   // 音声を残す直近の件数（古いものは点数だけ残す）
+let DB = null, histUrls = [];
+
+function openDB() {
+  return new Promise((res, rej) => {
+    if (!window.indexedDB) return rej(new Error('no-idb'));
+    let r;
+    try { r = indexedDB.open(DBNAME, DBVER); } catch (e) { return rej(e); }
+    r.onupgradeneeded = e => {
+      const db = e.target.result;
+      if (!db.objectStoreNames.contains(SREC)) {
+        const st = db.createObjectStore(SREC, { keyPath: 'id', autoIncrement: true });
+        st.createIndex('ts', 'ts');
+      }
+    };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error || new Error('idb-open'));
+  });
+}
+async function db() { if (!DB) DB = await openDB(); return DB; }
+function tx(store, mode) { return db().then(d => d.transaction(store, mode).objectStore(store)); }
+
+function histAdd(rec) {
+  return tx(SREC, 'readwrite').then(st => new Promise((res, rej) => {
+    const r = st.add(rec); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+}
+function histAll() {
+  return tx(SREC, 'readonly').then(st => new Promise((res, rej) => {
+    const r = st.getAll(); r.onsuccess = () => res(r.result || []); r.onerror = () => rej(r.error);
+  }));
+}
+function histPut(rec) {
+  return tx(SREC, 'readwrite').then(st => new Promise((res, rej) => {
+    const r = st.put(rec); r.onsuccess = () => res(); r.onerror = () => rej(r.error);
+  }));
+}
+function histClear() {
+  return tx(SREC, 'readwrite').then(st => new Promise((res, rej) => {
+    const r = st.clear(); r.onsuccess = () => res(); r.onerror = () => rej(r.error);
+  }));
+}
+
+// 古い録音を捨てて容量を抑える（点数の記録は残す）
+async function trimAudio() {
+  try {
+    const all = await histAll();
+    const withAudio = all.filter(a => a.audio).sort((x, y) => y.ts - x.ts);
+    for (const a of withAudio.slice(KEEP_AUDIO)) { a.audio = null; await histPut(a); }
+  } catch (e) {}
+}
+
+async function saveAttempt(r, blob) {
+  try {
+    await histAdd({
+      ts: Date.now(),
+      label: cur.s || cur.w,
+      kind: cur.s ? 's' : 'w',
+      catId: cat.id,
+      issue: cur.is || null,
+      acc: r.acc, clar: r.clar, comp: r.comp,
+      tgt: r.tgt.join(' '), got: r.got.join(' '),
+      raw: r.raw || '',
+      diags: r.dl.slice(),
+      audio: blob || null
+    });
+    trimAudio();
+  } catch (e) {}
+}
+
+// ---------- 表示 ----------
+function dayKey(ts) { const d = new Date(ts); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+function fmt(ts) {
+  const d = new Date(ts);
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function scoreCol(v) { return v >= 90 ? 'var(--gr)' : v >= 60 ? 'var(--or)' : 'var(--rd)'; }
+
+async function paintHist() {
+  for (const u of histUrls) { try { URL.revokeObjectURL(u); } catch (e) {} }
+  histUrls = [];
+  let all;
+  try { all = await histAll(); }
+  catch (e) {
+    $('histSum').innerHTML = '<div class="empty">この環境では記録を保存できません。<br>ブラウザのプライベートモードを解除すると使えることがあります。</div>';
+    $('histChart').innerHTML = ''; $('histList').innerHTML = '';
+    return;
+  }
+  if (!all.length) {
+    $('histSum').innerHTML = '<div class="empty">まだ記録がありません。<br>ドリルで採点すると、ここに1回ごとの結果が残ります。</div>';
+    $('histChart').innerHTML = ''; $('histList').innerHTML = '';
+    return;
+  }
+  all.sort((a, b) => b.ts - a.ts);
+
+  const n = all.length;
+  const avg = k => Math.round(all.reduce((s, a) => s + (a[k] || 0), 0) / n);
+  const today = all.filter(a => dayKey(a.ts) === dayKey(Date.now())).length;
+  const perfect = all.filter(a => a.acc === 100).length;
+  $('histSum').innerHTML = `<div class="sum">
+    <div class="sumi"><span>総回数</span><b>${n}</b></div>
+    <div class="sumi"><span>今日</span><b>${today}</b></div>
+    <div class="sumi"><span>平均 正しさ</span><b style="color:${scoreCol(avg('acc'))}">${avg('acc')}</b></div>
+    <div class="sumi"><span>満点</span><b style="color:var(--gr)">${perfect}</b></div>
+  </div>`;
+
+  // 日ごとの平均（直近14日）
+  const byDay = {};
+  for (const a of all) { const k = dayKey(a.ts); (byDay[k] = byDay[k] || []).push(a.acc); }
+  const days = Object.keys(byDay).sort((x, y) => new Date(x) - new Date(y)).slice(-14);
+  if (days.length >= 2) {
+    const W = 300, H = 90, pad = 4;
+    const bw = W / days.length;
+    const bars = days.map((k, i) => {
+      const vs = byDay[k], v = Math.round(vs.reduce((s, x) => s + x, 0) / vs.length);
+      const h = Math.max(2, (v / 100) * (H - 14));
+      const x = i * bw + pad, y = H - h - 12, w = Math.max(3, bw - pad * 2);
+      return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${scoreCol(v)}" opacity=".85"/>
+        <text x="${(x + w / 2).toFixed(1)}" y="${H - 2}" font-size="7" fill="#9095b0" text-anchor="middle">${k.split('-').slice(1).join('/')}</text>`;
+    }).join('');
+    $('histChart').innerHTML = `<div class="chartwrap"><div class="charttitle">日ごとの平均「発音の正しさ」（直近${days.length}日）</div>
+      <svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="日ごとの平均スコア">
+        <line x1="0" y1="${H - 12}" x2="${W}" y2="${H - 12}" stroke="#2d3155" stroke-width="1"/>${bars}
+      </svg></div>`;
+  } else $('histChart').innerHTML = '';
+
+  const rows = all.slice(0, 40).map(a => {
+    const hasA = !!a.audio;
+    const url = hasA ? URL.createObjectURL(a.audio) : '';
+    if (hasA) histUrls.push(url);
+    const dn = (a.diags || []).map(d => (ISSUES[d] ? ISSUES[d].n : d)).join('・');
+    return `<div class="hrow">
+      <div class="hhead">
+        <span class="hw">${esc(a.label)}</span>
+        <span class="hs" style="color:${scoreCol(a.acc)}">${a.acc}</span>
+        <span class="hd">${fmt(a.ts)}</span>
+      </div>
+      <div class="hipa">目標 <b class="ipa">${esc(a.tgt)}</b><br>発話 <b class="ipa">${esc(a.got) || '—'}</b>${dn ? '<br>診断 ' + esc(dn) : ''}</div>
+      <div class="hbtns">
+        <button class="hb" ${hasA ? `onclick="playUrl('${url}',1)"` : 'disabled'}>${hasA ? '▶️ 再生' : '音声なし'}</button>
+        <button class="hb" ${hasA ? `onclick="playUrl('${url}',.55)"` : 'disabled'}>🐢 ゆっくり</button>
+        <button class="hb" onclick="sayText(${JSON.stringify(a.label).replace(/"/g, '&quot;')})">🔊 お手本</button>
+      </div>
+    </div>`;
+  }).join('');
+  $('histList').innerHTML = `<div class="ct" style="margin:16px 0 9px">直近の記録（最新40件）</div>${rows}
+    <div style="font-size:11px;color:var(--tx2);line-height:1.6;margin-top:10px">
+      音声は直近${KEEP_AUDIO}件のみ保存します。それより古いものは点数と音素の記録だけが残ります。</div>`;
+}
+
+function playUrl(u, rate) {
+  try {
+    const a = new Audio(u);
+    a.playbackRate = rate;
+    if ('preservesPitch' in a) a.preservesPitch = true;
+    a.play().catch(() => {});
+  } catch (e) {}
+}
+function sayText(t) {
+  if (!window.speechSynthesis) return;
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(t);
+    u.lang = 'en-GB'; u.rate = .85;
+    const v = pickVoice(); if (v) u.voice = v;
+    speechSynthesis.speak(u);
+  } catch (e) {}
+}
+
+// ---------- 書き出し・読み込み ----------
+async function exportHist() {
+  let all;
+  try { all = await histAll(); } catch (e) { $('impmsg').textContent = '記録を読み出せませんでした。'; return; }
+  if (!all.length) { $('impmsg').textContent = '書き出す記録がありません。'; return; }
+  const data = all.map(a => ({ ts:a.ts, label:a.label, kind:a.kind, catId:a.catId, issue:a.issue,
+    acc:a.acc, clar:a.clar, comp:a.comp, tgt:a.tgt, got:a.got, raw:a.raw, diags:a.diags }));
+  const blob = new Blob([JSON.stringify({ app:'british-pronunciation-trainer', v:1, exported:Date.now(), data }, null, 1)],
+    { type: 'application/json' });
+  const u = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const d = new Date();
+  a.href = u;
+  a.download = `pronunciation-${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => { try { URL.revokeObjectURL(u); } catch (e) {} }, 4000);
+  $('impmsg').textContent = `${data.length} 件を書き出しました。`;
+}
+
+async function importHist(input) {
+  const f = input.files && input.files[0];
+  input.value = '';
+  if (!f) return;
+  let j;
+  try { j = JSON.parse(await f.text()); }
+  catch (e) { $('impmsg').textContent = '読み込めませんでした。JSONファイルを選んでください。'; return; }
+  const rows = (j && Array.isArray(j.data)) ? j.data : (Array.isArray(j) ? j : null);
+  if (!rows) { $('impmsg').textContent = 'このアプリの書き出しファイルではないようです。'; return; }
+
+  let have = [];
+  try { have = await histAll(); } catch (e) {}
+  const seen = new Set(have.map(a => a.ts + '|' + a.label));
+  let added = 0, skipped = 0;
+  for (const r of rows) {
+    if (!r || typeof r.ts !== 'number' || typeof r.acc !== 'number') { skipped++; continue; }
+    if (seen.has(r.ts + '|' + r.label)) { skipped++; continue; }
+    try {
+      await histAdd({ ts:r.ts, label:String(r.label||''), kind:r.kind||'w', catId:r.catId||'', issue:r.issue||null,
+        acc:r.acc|0, clar:r.clar|0, comp:r.comp|0, tgt:String(r.tgt||''), got:String(r.got||''),
+        raw:String(r.raw||''), diags:Array.isArray(r.diags)?r.diags:[], audio:null });
+      added++;
+    } catch (e) { skipped++; }
+  }
+  $('impmsg').textContent = `${added} 件を追加しました${skipped ? `（重複・不正 ${skipped} 件は除外）` : ''}。`;
+  paintHist();
+}
+
+async function wipeHist() {
+  try { await histClear(); } catch (e) {}
+  $('impmsg').textContent = '記録を消去しました。';
+  paintHist();
 }
 
 </script>
